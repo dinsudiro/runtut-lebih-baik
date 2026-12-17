@@ -43,12 +43,14 @@ Setelah sebuah repo template resmi tersedia, pemilik repo bisa menambahkan tombo
 
 ## Hosting lain
 
-Folder `dist` bersifat statis. Host lain harus menerbitkan folder itu serta menyediakan fungsi HTTP yang setara pada `/api/runtut` di origin HTTPS yang sama. Paket menyediakan konfigurasi Netlify untuk kedua pilihan penyedia.
+Netlify menjalankan `npm run build` untuk menyiapkan pustaka ekspor PowerPoint. Untuk hosting lain, jalankan `npm ci` dan `npm run build` sebelum menerbitkan folder `dist`, lalu sediakan fungsi HTTP yang setara pada `/api/runtut` di origin HTTPS yang sama.
+
+**Unduh PowerPoint** tersedia saat membuka siklus PDSA aktif atau riwayatnya. Dokumen dibuat di browser dari data siklus dan bisa diedit di PowerPoint.
 
 Rujukan [Supabase Auth OTP](https://supabase.com/docs/guides/auth/auth-email-passwordless), [Supabase SMTP](https://supabase.com/docs/guides/auth/auth-smtp), dan [Netlify deploy](https://docs.netlify.com/deploy/create-deploys/).
 
 ## Pengujian
 
-- `node --test tests/*.test.mjs` menguji login, cookie, penolakan akses, dan konflik revisi menggunakan respons Supabase dan Neon simulasi.
+- `npm ci` lalu `npm test` menjalankan pengujian otomatis.
 - `supabase/test-access.sql` memeriksa kebijakan database dan trigger revisi pada PostgreSQL Supabase.
 - Uji penerimaan setelah deploy mencakup OTP lewat SMTP, Editor, Viewer, akun yang dicabut aksesnya, dan dua Editor yang menyimpan bersamaan. Pengujian integrasi penyedia ini dilakukan pada proyek instalasi sebelum mengimpor data kerja.

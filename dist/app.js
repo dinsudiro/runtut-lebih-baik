@@ -983,6 +983,72 @@ function pageCycle(p,stage,cycleNumber){
  return heading(stageName(stage)+" · "+p.title,"",routeButton("Proyek","#proyek","secondary")+routeButton("Info siklus",projectUrl(p),"secondary"))
    +cycleContent(p,stage,cycleNumber)+cycleHistory(p,cycleNumber);
 }
+function pptButton(p, number){
+ return '<button type="button" class="btn secondary" data-cycle-ppt="'+esc(p.id)+
+   '" data-cycle-number="'+esc(number??"")+'">Unduh PowerPoint</button>';
+}
+function cycleDeckData(project, requestedNumber){
+ const archived=requestedNumber?project.archives.find(item=>item.number===Number(requestedNumber)):null;
+ if(requestedNumber&&!archived)return null;
+ const p=archived?{...project,...archived,customIdeas:archived.ideas??[],activities:archived.activities??[],
+   updates:archived.updates??[],decisions:archived.decisions??{},status:"Selesai",standardization:null}:project;
+ const target=targetForProject(project), number=archived?.number??project.archives.length+1;
+ const goal=cycleGoal(p), result=latest(p), actual=result?.value??archived?.result;
+ const points=sorted(p,"outcome").map(u=>({label:shortDate(u.date),value:u.value})).filter(u=>Number.isFinite(u.value));
+ const issue=archived?"":target?.problem;
+ const plan=ideas(p).map(i=>({title:codedName(i.code,i.title),lines:[
+   ["Dugaan penyebab",codedName(i.causeCode,i.cause)],["Ukuran keberhasilan",i.measure],
+   ["Target ide",Number.isFinite(i.target)?"≥"+n(i.target)+"%":""],["PIC",i.pic],
+   ["Tenggat",i.deadline?shortDate(i.deadline,true):""],
+ ]}));
+ const activities=p.activities.map(a=>({title:ideaName(p,a.idea),lines:[
+   ["Tanggal",a.date?shortDate(a.date,true):""],["Kegiatan",a.detail],
+   ["Bukti",sourceById(a.sourceId)?.title||a.proof],["Kendala",a.note],
+ ]}));
+ const study=sorted(p).map(u=>({title:ideaName(p,u.metric)+" · "+updateText(u),lines:[
+   ["Tanggal data",u.date?shortDate(u.date,true):""],["Jumlah memenuhi / jumlah diukur",u.metric==="outcome"?"":n(u.num)+" / "+n(u.den)],
+   ["Sumber",sourceById(u.sourceId)?.title||u.source],["Catatan",u.note],
+ ]}));
+ const tested=new Set(testedIdeas(p).map(i=>i.id));
+ const decisions=ideas(p).map(i=>({title:ideaName(p,i.id),lines:[
+   ["Keputusan",p.decisions[i.id]?.choice||(tested.has(i.id)?"Belum diputuskan":"Belum diuji")],
+   ["Alasan dan tindak lanjut",p.decisions[i.id]?.note],
+ ]}));
+ const resultLabel=Number.isFinite(actual)&&Number.isFinite(goal)
+   ?actual>=goal?"Sasaran tercapai":"Sasaran belum tercapai":"Belum ada hasil";
+ const standard=p.standardization;
+ const nextTitle=standard?"Bakukan dan Pantau":archived?.ideas?"Lanjut ke Siklus "+(number+1):"Tindak lanjut siklus";
+ const next=[["Hasil",resultLabel],
+   ["Yang dipelajari",standard?.standard||p.summary],["PIC pemantauan",standard?.owner],
+   ["Jadwal pemantauan",standard?.frequency],["Kapan perlu dicek lagi",standard?.trigger],
+   ["Status keputusan",standard||archived?"":"Belum ada keputusan akhir siklus."],
+ ];
+ const sourceIds=new Set([...(archived?[]:[p.sourceId,target?.sourceId]),...p.activities.map(a=>a.sourceId),...p.updates.map(u=>u.sourceId)].filter(Boolean));
+ const sources=[...sourceIds].map(sourceById).filter(Boolean).map(s=>({title:s.title,lines:[["Link",sourceUrl(s.url)],["Catatan",s.notes]]}));
+ const date=result?.date??archived?.resultDate;
+ return {title:p.title,unit:p.unit,owner:p.owner,cycle:cycleLabel(number),period:periodLabel(p.period),
+   status:archived&&!archived.ideas?"Riwayat ringkas":p.status,problem:issue,baseline:p.baseline,
+   baselinePeriod:p.baselinePeriod?periodLabel(p.baselinePeriod):"",goal,actual,actualDate:date?shortDate(date,true):"",
+   resultLabel,points,plan,activities,study,nextTitle,next,decisions,sources};
+}
+async function exportCyclePpt(button){
+ const p=project(button.dataset.cyclePpt);
+ if(!access||!p||button.disabled)return;
+ button.disabled=true;
+ button.textContent="Menyiapkan PowerPoint…";
+ try{
+   const data=cycleDeckData(p,button.dataset.cycleNumber);
+   if(!data){flash("Siklus tidak ditemukan.");return;}
+   const exporter=await import("./cycle-ppt.mjs");
+   await exporter.downloadCycleDeck(data);
+   flash("PowerPoint siap diunduh.");
+ }catch{
+   flash("PowerPoint belum bisa dibuat. Coba unduh lagi.");
+ }finally{
+   button.disabled=false;
+   button.textContent="Unduh PowerPoint";
+ }
+}
 function cycleContent(project,stage,cycleNumber){
  const archived=cycleNumber?project.archives.find(item=>item.number===Number(cycleNumber)):null;
  const currentLink=routeButton("Kembali ke siklus aktif",cycleUrl(project),"secondary");
@@ -990,13 +1056,13 @@ function cycleContent(project,stage,cycleNumber){
  if(archived&&!archived.ideas)return card("Ringkasan "+cycleLabel(archived.number),'<div class="pad">'+dlist([
    ["Periode",periodLabel(archived.period)],["Hasil / target",(archived.result??"—")+" / "+archived.goal],
    ["Yang dipelajari",archived.summary||"—"]
- ])+'<p class="meta score-detail">Riwayat ini tersimpan sebagai ringkasan.</p></div>',currentLink);
+ ])+'<p class="meta score-detail">Riwayat ini tersimpan sebagai ringkasan.</p></div>',currentLink+pptButton(project,archived.number));
  const p=archived?{...project,...archived,customIdeas:archived.ideas,status:"Selesai",standardization:null}:project;
  const u=latest(p), label=stages.find(([key])=>key===stage)[2];
  const tabs='<nav class="cycle-tabs" aria-label="Tahap PDSA">'+stages.map(([id,name])=>'<a href="'+cycleUrl(project,id,archived?.number)+'" data-stage="'+id+'" '+(stage===id?'aria-current="page"':'')+'>'+name+'</a>').join("")+'</nav>';
  const headerAction=archived?currentLink:!targetForProject(p)||p.status==="Selesai"?"":stage==="study"?action("Catat hasil Study","new-update",p.id):stage==="do"?action("Catat pelaksanaan","new-do",p.id):stage==="plan"?action("Tambah ide uji","new-idea",p.id):"";
  const number=archived?.number??(p.archives.length+1);
- return '<div class="section-toolbar"><div class="meta">'+esc(cycleLabel(number))+' · '+esc(periodLabel(p.period))+' · '+esc(p.owner)+(archived?" · Riwayat":"")+'</div><div class="actions">'+tabs+headerAction+helpInfo("Tahap "+stageName(stage),label)+'</div></div>'
+ return '<div class="section-toolbar"><div class="meta">'+esc(cycleLabel(number))+' · '+esc(periodLabel(p.period))+' · '+esc(p.owner)+(archived?" · Riwayat":"")+'</div><div class="actions">'+tabs+headerAction+pptButton(project,archived?.number)+helpInfo("Tahap "+stageName(stage),label)+'</div></div>'
  +({plan:pagePlan,do:pageDo,study:pageStudy,act:pageAct}[stage])(p,u,!!archived);
 }
 function pagePlan(p){
@@ -1350,6 +1416,8 @@ function applyFilters(){
  list.innerHTML=renderProjectRows(state.projects.filter(p=>(p.title+" "+p.owner).toLowerCase().includes(term)&&(!unit||p.unit===unit)&&(!status||p.status===status)));
 }
 main.addEventListener("click",event=>{
+ const ppt=event.target.closest("button[data-cycle-ppt]");
+ if(ppt){void exportCyclePpt(ppt);return;}
  const signOutButton=event.target.closest("button[data-sign-out]");
  if(signOutButton){void signOut(signOutButton);return;}
  const retry=event.target.closest("button[data-profile-retry]");
