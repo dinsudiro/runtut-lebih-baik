@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import api from "../netlify/functions/runtut.mjs";
+import { neonConfig, neonSessionCookie } from "../netlify/lib/neon.mjs";
+
+const site = "https://runtut.example";
+const auth = "https://ep-runtut.neonauth.c-2.us-east-1.aws.neon.tech/neondb/auth";
+const data = "https://ep-runtut.apirest.c-2.us-east-1.aws.neon.tech/neondb/rest/v1";
+const session = "opaque-neon-session%2B.signature";
+const jwt = "jwt.payload.SIGNATURE";
+const blank = { next: 1, targets: [], projects: [], sources: [], roots: [], problems: [], priorities: [] };
+const appCookie = "__Host-runtut-neon";
+const upstreamCookie = "__Secure-neon-auth.session_token";
+
+function request(method, { cookie = "", origin = site, body } = {}) {
+  return new Request(site + "/api/runtut", {
+    method,
+    headers: {
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(method !== "GET" ? { Origin: origin } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+async function withNeon(mock, task) {
+  const before = globalThis.fetch;
+  const vars = { RUNTUT_PROVIDER: "neon", NEON_AUTH_URL: auth, NEON_DATA_API_URL: data };
+  const env = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  globalThis.fetch = mock;
+  try { await task(); } finally {
+    globalThis.fetch = before;
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test("Neon config permits paired cloud endpoints only", () => {
+  assert.deepEqual(neonConfig({ NEON_AUTH_URL: auth + "/", NEON_DATA_API_URL: data }), { authUrl: auth, dataUrl: data });
+  for (const wrong of [data.replace("ep-runtut", "ep-other"), data.replace("neondb", "other"), data + "?key=x",
+    data.replace("https:", "http:"), data.replace("neon.tech", "example.org"), data.replace("https://", "https://pic:password@")]) {
+    assert.throws(() => neonConfig({ NEON_AUTH_URL: auth, NEON_DATA_API_URL: wrong }));
+  }
+  assert.throws(() => neonConfig({ NEON_AUTH_URL: auth + "#token", NEON_DATA_API_URL: data }));
+  assert.equal(neonSessionCookie(new Headers({ "Set-Cookie": "other=abc; Secure" })), "");
+});
+
+test("Neon verifies OTP, forwards only the genuine session cookie, and keeps both tokens out of JSON", async () => {
+  let role = null;
+  let authCalls = 0;
+  let logout = false;
+  await withNeon((url, options) => {
+    if (url.startsWith(auth)) {
+      authCalls++;
+      assert.equal(options.headers.Origin, site);
+      assert.equal(options.redirect, "error");
+      switch (url.slice(auth.length)) {
+        case "/email-otp/send-verification-otp":
+          assert.deepEqual(JSON.parse(options.body), { email: "pic@example.org", type: "sign-in" });
+          return Response.json({ success: true });
+        case "/sign-in/email-otp": {
+          assert.deepEqual(JSON.parse(options.body), { email: "pic@example.org", otp: "123456" });
+          const headers = new Headers();
+          headers.append("Set-Cookie", "neon-auth.other=IGNORE; Secure");
+          headers.append("Set-Cookie", upstreamCookie + "=" + session + "; HttpOnly; Secure");
+          return Response.json({ token: "neon-provider-token" }, { headers });
+        }
+        case "/get-session":
+          assert.equal(options.headers.Cookie, upstreamCookie + "=" + session);
+          return Response.json({ user: { id: "pic" } }, { headers: { "set-auth-jwt": jwt } });
+        case "/sign-out":
+          assert.equal(options.headers.Cookie, upstreamCookie + "=" + session);
+          assert.equal(options.method, "POST");
+          logout = true;
+          return Response.json({ success: true });
+      }
+    }
+    assert.equal(url, data + "/runtut_members?select=role&limit=1");
+    assert.equal(options.headers.Authorization, "Bearer " + jwt);
+    assert.equal(options.headers.apikey, undefined);
+    assert.equal(options.headers.Cookie, undefined);
+    return Response.json(role ? [{ role }] : []);
+  }, async () => {
+    const send = await api(request("POST", { body: { action: "send-code", email: "pic@example.org" } }));
+    assert.equal(send.status, 200);
+    const verify = () => api(request("POST", { body: { action: "verify-code", email: "pic@example.org", code: "123456" } }));
+    const unlisted = await verify();
+    assert.equal(unlisted.status, 403);
+    assert.equal(unlisted.headers.get("set-cookie"), null);
+    role = "editor";
+    const loggedIn = await verify();
+    assert.equal(loggedIn.status, 200);
+    assert.equal(loggedIn.headers.get("cache-control"), "no-store");
+    assert.equal(loggedIn.headers.get("set-cookie"),
+      appCookie + "=" + session + "; Path=/; Max-Age=3600; Secure; HttpOnly; SameSite=Strict");
+    assert.deepEqual(await loggedIn.json(), { ok: true });
+    assert.equal(authCalls, 5);
+    assert.match((await api(request("DELETE", { cookie: appCookie + "=" + session }))).headers.get("set-cookie"), /Max-Age=0/);
+    assert.ok(logout);
+  });
+});
+
+test("Neon refreshes the access token per request and honors current role, revocation and revision", async () => {
+  let role = "viewer";
+  let activeSession = true;
+  let revision = 0;
+  let tokenCalls = 0;
+  await withNeon((url, options) => {
+    if (url === auth + "/get-session") {
+      tokenCalls++;
+      return Response.json(activeSession ? { user: { id: "pic" } } : null,
+        { headers: activeSession ? { "set-auth-jwt": jwt } : {} });
+    }
+    assert.equal(options.headers.Authorization, "Bearer " + jwt);
+    assert.equal(options.redirect, "error");
+    if (url.includes("runtut_members")) return Response.json(role ? [{ role }] : []);
+    assert.ok(url.startsWith(data + "/runtut_workspace?"));
+    if (options.method === "PATCH") {
+      assert.equal(role, "editor");
+      assert.deepEqual(JSON.parse(options.body), { state: blank });
+      if (new URL(url).searchParams.get("revision") !== "eq." + revision) return Response.json([]);
+      revision++;
+    }
+    return Response.json([{ state: blank, revision }]);
+  }, async () => {
+    const cookie = appCookie + "=" + session;
+    const get = () => api(request("GET", { cookie }));
+    const put = () => api(request("PUT", { cookie, body: { data: blank, revision: 0 } }));
+    assert.equal((await api(request("GET", { cookie: "__Host-runtut=" + jwt }))).status, 401);
+    assert.equal((await api(request("PUT", { cookie, origin: "https://elsewhere.example", body: {} }))).status, 403);
+    assert.equal(tokenCalls, 0);
+    assert.deepEqual(await (await get()).json(), { data: blank, revision: 0, role: "viewer" });
+    assert.equal((await put()).status, 403);
+    role = "editor";
+    assert.equal((await put()).status, 200);
+    assert.equal((await put()).status, 409);
+    role = null;
+    assert.equal((await get()).status, 403);
+    activeSession = false;
+    assert.equal((await get()).status, 401);
+    assert.equal(tokenCalls, 6);
+  });
+});
+
+test("invalid provider configuration never falls back or sends credentials", async () => {
+  await withNeon(() => { throw new Error("unexpected fetch"); }, async () => {
+    process.env.NEON_DATA_API_URL = data.replace("neondb", "other");
+    assert.equal((await api(request("GET", { cookie: appCookie + "=" + session }))).status, 503);
+    process.env.RUNTUT_PROVIDER = "typo";
+    assert.equal((await api(request("GET"))).status, 503);
+  });
+});

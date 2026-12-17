@@ -1,0 +1,1353 @@
+
+const criteria=[["patient","Dampak pasien"],["safety","Keselamatan"],["volume","Volume tinggi"],["cost","Biaya tinggi"],["capacity","Melampaui kapasitas"],["patientExperience","Ketidakpuasan pasien"],["supplier","Ketidakpuasan pemasok"],["staff","Ketidakpuasan staf"],["repeat","Masalah berulang"]];
+const stages=[["plan","Plan","Rencana"],["do","Do","Pelaksanaan"],["study","Study","Evaluasi"],["act","Act","Tindak lanjut"]];
+const problemCategories=["Akses & jadwal","Alur pelayanan","Rujukan & mitra","Kapasitas & sarana","Data & pelaporan","Lainnya"];
+const problemSources=["Capaian KPI","Temuan lapangan","Keluhan","Audit data","Laporan operasional","Lainnya"];
+const problemStages=["Baru","Verifikasi","Siap dinilai","Dalam proyek","Selesai"];
+function today(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Jakarta",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
+const problem=id=>state.problems.find(item=>item.id===id);
+const problemUrl=item=>"#masalah/"+item.id;
+const relatedProblems=p=>state.problems.filter(item=>item.project===p.id);
+function logProblem(item,title,detail){item.logs.push({title,detail,date:today()});}
+function problemPill(status){return pill(status,({Baru:"neutral",Verifikasi:"warm","Siap dinilai":"blue","Dalam proyek":"","Selesai":""})[status]??"neutral");}
+function listOptions(values,placeholder){return '<option value="">'+esc(placeholder)+'</option>'+values.map(v=>'<option>'+esc(v)+'</option>').join("");}
+function problemRows(items){
+ return table(["Masalah / area","Status","PIC masalah","Langkah berikutnya","Tenggat"],items.map(item=>[
+ '<a class="rowlink" href="'+problemUrl(item)+'">'+esc(item.title)+'</a><small>'+esc([item.unit,item.category].join(" · "))+'</small>',
+ problemPill(item.status),item.owner?esc(item.owner):pill("Belum ditugaskan","warm"),
+ esc(item.next||"Tetapkan PIC dan tindak lanjut"),
+ item.due?'<span class="num">'+shortDate(item.due,true)+'</span>':"—"
+ ]),"Tidak ada masalah yang cocok.");
+}
+function pageIssues(){
+ const items=state.problems;
+ const filters='<div class="filters"><input id="problem-search" type="search" placeholder="Cari masalah atau PIC" aria-label="Cari masalah atau PIC"><select id="problem-unit" aria-label="Filter unit masalah">'+listOptions([...new Set(items.map(x=>x.unit))],"Semua unit")+'</select><select id="problem-category" aria-label="Filter kategori masalah">'+listOptions(problemCategories,"Semua kategori")+'</select><select id="problem-owner" aria-label="Filter PIC masalah">'+listOptions(["Belum ditugaskan",...new Set(items.map(x=>x.owner).filter(Boolean))],"Semua PIC")+'</select></div>';
+ return heading("Peta Masalah","Catat temuan, lihat siapa yang menangani, dan pantau tindak lanjutnya.",action("Catat masalah","new-problem"),"Perbaikan Kinerja")
+ +'<nav class="pipeline" aria-label="Filter tahap masalah"><button type="button" data-stage="" aria-pressed="true"><strong>'+items.length+'</strong><span>Semua masalah</span></button>'+problemStages.map(stage=>'<button type="button" data-stage="'+esc(stage)+'" aria-pressed="false"><strong>'+items.filter(x=>x.status===stage).length+'</strong><span>'+stage+'</span></button>').join("")+'</nav>'
+ +card("Daftar masalah",'<div id="problem-list">'+problemRows(items)+'</div>',filters,"","filter-head");
+}
+function pageIssue(item){
+ const p=project(item.project), weighted=state.priorities.find(x=>x.id===item.priorityId);
+ const canRate=["Siap dinilai","Dalam proyek","Selesai"].includes(item.status);
+ const buttons=action("Tetapkan tindak lanjut","assign-problem",item.id)+(item.owner?action("Catat temuan verifikasi","note-problem",item.id,"secondary"):"")+(item.status==="Dalam proyek"&&p?.status==="Selesai"?action("Tutup masalah","close-problem",item.id,"secondary"):"");
+ const stats=item.actual===null?'<div class="notice">Angka aktual dan target belum dicatat. Lengkapi bukti saat verifikasi.</div>':'<div class="metrics">'+metric("Aktual",n(item.actual),item.measureMonth?periodLabel(item.measureMonth):"Periode belum dicatat")+metric("Target",item.target===null?"—":n(item.target),item.indicator||"Indikator belum ditautkan")+metric("Selisih terhadap target",item.target===null?"—":n(item.actual-item.target),"Aktual dikurangi target")+'</div>';
+ return heading(item.title,[item.unit,item.process,item.category].filter(Boolean).join(" · "),buttons,item.id.toUpperCase()+" · "+item.status)
+ +stats+'<div class="split">'
+ +card("Temuan dan bukti",'<div class="pad">'+dlist([["Apa yang terjadi",item.description],["Sumber temuan",item.source],["Bukti atau rujukan",item.evidence],["Pelapor",item.reporter],["Catatan verifikasi",item.validation||"Belum ada"]])+'</div>')
+ +card("Penanggung jawab",'<div class="pad">'+dlist([["PIC masalah",item.owner||"Belum ditugaskan"],["Tim pendukung",item.support||"—"],["Langkah berikutnya",item.next||"Belum ditetapkan"],["Tenggat",item.due?shortDate(item.due,true):"Belum ditentukan"]])+'</div>')
+ +'</div>'
+ +card("Prioritas dan proyek perbaikan",'<div class="pad"><p>'+esc(weighted&&item.status!=="Baru"?weighted.choice:canRate?"Belum dinilai":"Menunggu verifikasi temuan")+'</p><div class="tagline">'+(canRate?action("Nilai prioritas","rate-problem",item.id,"secondary"):"")+(p?routeButton("Buka siklus",projectUrl(p),"soft"):"")+'</div></div>')
+ +card("Riwayat tindak lanjut",item.logs.length?'<div class="pad history">'+[...item.logs].reverse().map(entry=>'<div class="history-item"><div><strong>'+esc(entry.title)+'</strong><p>'+esc(entry.detail)+'</p></div><small>'+shortDate(entry.date,true)+'</small></div>').join("")+'</div>':'<div class="empty">Belum ada catatan tindak lanjut.</div>');
+}
+function captureProblem(){
+ const value="Marketing";
+ showForm("Catat masalah",field("Temuan singkat","title",'required maxlength="110" placeholder="Contoh Jadwal pengganti belum ditawarkan saat sesi dokter berubah"')+area("Apa yang terjadi dan kapan?","description","",true)+field("Unit terdampak","unit",'required maxlength="65"')+field("Proses terdampak","process",'required maxlength="70" placeholder="Contoh Pendaftaran poliklinik"')+inputSelect("Kategori masalah","category",problemCategories.map(x=>[x,x]))+inputSelect("Sumber temuan","source",problemSources.map(x=>[x,x]))+sourcePicker("sourceId","",true,"Bukti atau rujukan")+field("Pelapor","reporter",'required maxlength="70" value="'+esc(value)+'"'),fd=>{
+   const values=Object.fromEntries([...fd].map(([k,v])=>[k,String(v).trim()]));
+   if(Object.values(values).some(v=>!v))return "Lengkapi semua informasi temuan.";
+   const item={...values,evidence:sourceById(values.sourceId)?.title??"",id:"m-"+String(state.next++ + 4).padStart(3,"0"),status:"Baru",owner:"",support:"",next:"",due:"",created:today(),logs:[],indicator:"",measureMonth:"",actual:null,target:null,project:""};
+   logProblem(item,"Masalah dicatat",item.reporter);state.problems.unshift(item);location.hash=problemUrl(item);flash("Masalah masuk Peta Masalah");
+ });
+}
+function assignProblem(item){
+ showForm("Tetapkan tindak lanjut",field("PIC masalah","owner",'required maxlength="75" value="'+esc(item.owner)+'"')+field("Tim pendukung","support",'maxlength="110" value="'+esc(item.support)+'"')+area("Langkah berikutnya","next",item.next,true)+field("Tenggat","due",'type="date" required value="'+esc(item.due)+'"'),fd=>{
+   const values=Object.fromEntries([...fd].map(([k,v])=>[k,String(v).trim()]));
+   if(!values.owner||!values.next)return "Isi PIC dan langkah berikutnya.";
+   Object.assign(item,values);if(item.status==="Baru")item.status="Verifikasi";
+   logProblem(item,"Tindak lanjut ditetapkan",values.owner+" · "+values.next+" · "+shortDate(values.due,true));flash("Tindak lanjut tersimpan");
+ });
+}
+function noteProblem(item){
+ if(!item.owner)return;
+ const ready=item.status==="Verifikasi";
+ showForm("Catat temuan verifikasi",area("Temuan dan bukti verifikasi","validation",item.validation??"",true)+sourcePicker("sourceId",item.sourceId)+field("Indikator terdampak","indicator",'maxlength="90" value="'+esc(item.indicator)+'"')+field("Periode pengukuran","measureMonth",'type="month" value="'+esc(item.measureMonth)+'"')+field("Aktual","actual",'type="number" step="any" min="0" value="'+esc(item.actual??"")+'"')+field("Target","target",'type="number" step="any" min="0" value="'+esc(item.target??"")+'"')+(ready?'<label style="display:flex;align-items:center"><input style="width:18px;min-height:18px" name="ready" type="checkbox"> Tandai siap dinilai prioritas</label>':""),fd=>{
+   const validation=fd.get("validation").trim();if(!validation)return "Isi hasil dan rujukan verifikasi.";
+   item.validation=validation;item.sourceId=fd.get("sourceId")||item.sourceId;if(item.sourceId)item.evidence=sourceById(item.sourceId)?.title??item.evidence;item.indicator=fd.get("indicator").trim();item.measureMonth=fd.get("measureMonth");
+   item.actual=fd.get("actual")===""?null:Number(fd.get("actual"));item.target=fd.get("target")===""?null:Number(fd.get("target"));
+   if(ready&&fd.has("ready"))item.status="Siap dinilai";
+   const score=state.priorities.find(x=>x.id===item.priorityId);
+   if(score){score.actual=item.actual;score.target=item.target;score.measureMonth=item.measureMonth;}
+   logProblem(item,item.status==="Siap dinilai"?"Temuan siap dinilai":"Hasil verifikasi dicatat",validation);flash("Catatan verifikasi tersimpan");
+ });
+}
+function rateProblem(item){
+ if(!["Siap dinilai","Dalam proyek","Selesai"].includes(item.status))return;
+ let entry=state.priorities.find(x=>x.id===item.priorityId);
+ if(!entry){
+   entry={id:"p-"+item.id,title:item.indicator||item.title,unit:item.unit,actual:item.actual,target:item.target,measureMonth:item.measureMonth,scores:{},note:item.validation||item.evidence,choice:"Ditinjau",project:item.project};
+   item.priorityId=entry.id;state.priorities.push(entry);
+ }
+ priorityDetail(entry);
+}
+function closeProblem(item){
+ if(item.status!=="Dalam proyek"||project(item.project)?.status!=="Selesai")return;
+ showForm("Tutup masalah",area("Bukti penyelesaian dan pemantauan","reason","",true),fd=>{
+   const reason=fd.get("reason").trim();if(!reason)return "Isi bukti penyelesaian.";
+   item.status="Selesai";item.next="Pantau hasil perbaikan";item.due="";
+   logProblem(item,"Masalah ditutup",reason);flash("Masalah ditutup");
+ },"Tutup masalah");
+}
+function applyProblemFilters(){
+ const list=document.getElementById("problem-list");if(!list)return;
+ const stage=main.querySelector('[data-stage][aria-pressed="true"]').dataset.stage;
+ const [query,unit,category,owner]=["problem-search","problem-unit","problem-category","problem-owner"].map(id=>document.getElementById(id).value.trim());
+ list.innerHTML=problemRows(state.problems.filter(item=>
+   (!stage||stage===item.status)&&(!unit||unit===item.unit)&&(!category||category===item.category)&&(!owner||owner===(item.owner||"Belum ditugaskan"))&&(!query||[item.title,item.owner,item.indicator].join(" ").toLowerCase().includes(query.toLowerCase()))
+ ));
+}
+
+const fishboneOptions=["Manusia","Metode","Mesin / sistem","Material / informasi","Pengukuran","Lingkungan"];
+const scoreCriteria=[
+ ["impact","Dampak terhadap gap target","1 kecil · 2 sedang · 3 besar",2],
+ ["frequency","Frekuensi kejadian","1 sesekali · 2 berulang · 3 sering",1],
+ ["control","Kendali tim","1 bergantung pihak lain · 2 perlu koordinasi · 3 bisa ditangani tim",1]
+];
+function targetById(id){return state.targets.find(t=>t.id===id);}
+function sourceById(id){return state.sources.find(x=>x.id===id);}
+function rootById(id){return state.roots.find(x=>x.id===id);}
+function targetRoots(t){return state.roots.filter(r=>r.targetId===t.id);}
+function rootScore(r){return r.scores?scoreCriteria.reduce((sum,[key,label,detail,weight])=>sum+r.scores[key]*weight,0):null;}
+function rootPriority(r){
+ if(r.status==="Gugur")return "Gugur";
+ if(!r.fishboneId&&r.status!=="Terverifikasi")return "Perlu verifikasi";
+ const score=rootScore(r);
+ return score===null?"Belum dinilai":score>=9?"Prioritas":score>=7?"Cadangan":"Pantau";
+}
+const fishboneMethod="Fishbone / Ishikawa";
+const isFishbone=r=>r.method===fishboneMethod;
+function makeFishPoint(analysis,branch,title,id){
+ return {id,fishboneId:analysis.id,targetId:analysis.targetId,method:fishboneMethod,branch,title,sourceId:""};
+}
+function migrateFishbonePoints(analysis){
+ if(!isFishbone(analysis)||Array.isArray(analysis.points))return;
+ const branches=analysis.bones??{[analysis.branch||"Metode"]:analysis.steps??[]};
+ analysis.points=fishboneOptions.flatMap((branch,index)=>[...new Set((branches[branch]??[]).map(text=>text.trim()).filter(Boolean))]
+   .map((title,position)=>makeFishPoint(analysis,branch,title,"fish-"+analysis.id+"-"+index+"-"+position)));
+}
+function assessmentEntries(){
+ return state.roots.flatMap(r=>isFishbone(r)?r.points:[r]);
+}
+function assessmentById(id){return assessmentEntries().find(item=>item.id===id);}
+const recordCode=(prefix,number)=>prefix+String(number).padStart(2,"0");
+const codedName=(code,name)=>code?code+" · "+name:name;
+const cycleLabel=number=>codedName(recordCode("S",number),"Siklus "+number);
+function numberCauses(){
+ const entries=assessmentEntries();
+ for(const t of state.targets){
+   const causes=entries.filter(item=>item.targetId===t.id);
+   let next=1+Math.max(0,...causes.map(item=>Number(item.code?.slice(1))||0));
+   for(const cause of causes)if(!cause.code)cause.code=recordCode("P",next++);
+ }
+}
+const assessmentUrl=r=>r.fishboneId?"#poin/"+esc(r.id):targetUrl(targetById(r.targetId),"analisis",r.id);
+function analysisRows(inputs){
+ return table(["Analisis","Metode","Status",""],inputs.map(r=>{
+   const priorityCount=isFishbone(r)?r.points.filter(p=>rootPriority(p)==="Prioritas").length:null;
+   return [
+    '<a class="rowlink" href="'+assessmentUrl(r)+'">'+esc(codedName(r.code,r.title))+'</a>',
+    esc(r.method),
+    isFishbone(r)?pill(r.points.length+" poin · "+priorityCount+" prioritas",priorityCount?"":"neutral"):statusPill(rootPriority(r)),
+    routeButton("Buka",assessmentUrl(r),"secondary")
+   ];
+ }),"Belum ada analisis. Pilih 5 Why atau Fishbone untuk memulai.");
+}
+function pageFishbone(r,t,embedded=false){
+ const layout='<div class="pad fish-grid">'+fishboneOptions.map(branch=>{
+   const points=r.points.filter(p=>p.branch===branch);
+   return '<section class="fish-branch"><h3>'+esc(branch)+'</h3>'+(points.length?'<ul>'+points.map(p=>'<li>'+fishPointButton(p,codedName(p.code,p.title))+'</li>').join("")+'</ul>':'<small>Belum ada poin</small>')+'</section>';
+ }).join("")+'</div>';
+ const previous=r.scores||r.project||r.note||r.sourceId;
+ const oldProject=project(r.project);
+ const controls=(!t.archived?action("Edit ringkasan","edit-root",r.id,"secondary")+action("Kelola poin","open-fish-points",r.id):"")
+   +helpInfo("Penilaian Fishbone","Pilih poin untuk mengisi bukti dan skor.");
+ const back=routeButton(embedded?"Daftar analisis":"Detail target",targetUrl(t,embedded?"analisis":"target"),"secondary");
+ return (embedded?'<div class="section-toolbar"><h2>Fishbone Ishikawa</h2><div class="actions">'+back+controls+'</div></div>':heading("Fishbone Ishikawa",t.title,back+controls))
+ +card("Poin penyebab",rootTable(r.points))
+ +'<details class="card compact-disclosure"><summary>Diagram dan ringkasan</summary>'+layout+'<p class="pad">'+esc(r.title)+'</p></details>'
+ +(previous?'<details class="card compact-disclosure"><summary>Riwayat Fishbone</summary><div class="pad">'+dlist([["Catatan",r.note||"—"],["Skor lama",r.scores?rootScore(r)+" / 12":"—"]])+'<div class="tagline">'+(r.sourceId?sourceLink(r.sourceId):"")+(oldProject?routeButton("Buka siklus terkait",projectUrl(oldProject),"secondary"):"")+'</div></div></details>':"");
+}
+function pageFishPoint(p){
+ const r=rootById(p.fishboneId),t=targetById(p.targetId);
+ return heading(codedName(p.code,p.title),t.title+" · "+p.branch,routeButton("Kembali ke Fishbone",assessmentUrl(r),"secondary")+(!t.archived?action("Edit poin","edit-fish-point",p.id,"secondary"):""),"Poin penyebab · Fishbone")
+ +assessmentDetails(p);
+}
+function editFishboneSummary(r){
+ showForm("Edit ringkasan Fishbone",area("Ringkasan Fishbone","title",r.title,true)+
+  '<div class="actions"><button type="button" class="btn secondary" id="summarize-fish-points">Susun rumusan otomatis</button></div>',
+ fd=>{const title=fd.get("title").trim();if(!title||title.length>rootDraftLimit)return "Isi ringkasan maksimal "+rootDraftLimit+" karakter.";r.title=title;flash("Ringkasan tersimpan");});
+ dialog.querySelector("#summarize-fish-points").onclick=()=>{
+   const selected=r.points.filter(p=>rootPriority(p)==="Prioritas");
+   const draft=draftRootStatement(fishboneMethod,(selected.length?selected:r.points).map(p=>p.title));
+   if(draft)dialog.querySelector('[name="title"]').value=draft;
+ };
+}
+function scoreOptions(point){
+ return scoreCriteria.map(([key,,help])=>{
+   const options=[...new Set([point?.scores?.[key]??"", "",1,2,3])].map(v=>[String(v),v?help.split(" · ")[v-1]:"Pilih skor"]);
+   const compact={impact:"Dampak ×2",frequency:"Frekuensi",control:"Kendali tim"};
+   return inputSelect(compact[key],key,options,false);
+ }).join("");
+}
+function fishPointForm(r,point,notice="",previousBranch){
+ const t=targetById(r.targetId);
+ const branch=point?.branch??previousBranch??fishboneOptions[0];
+ const selection=fishboneOptions.map(category=>{
+   const points=r.points.filter(p=>p.branch===category);
+   return points.length?'<optgroup label="'+esc(category)+'">'+points.map(p=>
+     '<option value="'+esc(p.id)+'" '+(p===point?"selected":"")+'>'+esc(codedName(p.code,p.title))+'</option>').join("")+'</optgroup>':"";
+ }).join("");
+ const picker='<label>Pilih poin<select id="fish-point-picker">'+selection+
+   (!t.archived?'<option value="" '+(!point?"selected":"")+'>Tambah poin baru</option>':"")+'</select></label>';
+ if(t.archived||!canEdit()){
+   const detail=point?dlist([["Kategori",point.branch],["Skor",rootScore(point)===null?"Belum dinilai":rootScore(point)+" / 12"],["Prioritas",rootPriority(point)]])+
+     (point.sourceId?'<p>'+sourceLink(point.sourceId)+'</p>':""):'<p>Belum ada poin.</p>';
+   showForm("Fishbone",picker+detail,()=>{},"Selesai");
+   dialog.querySelector("#fish-point-picker").onchange=e=>fishPointForm(r,r.points.find(p=>p.id===e.target.value));
+   return;
+ }
+ const categories=[branch,...fishboneOptions.filter(category=>category!==branch)].map(category=>[category,category]);
+ const category=point?'<p class="meta">Kategori · <strong>'+esc(branch)+'</strong></p>':inputSelect("Kategori","branch",categories);
+ const scoring='<section class="fish-score"><div class="actions"><h3>Skor</h3>'+
+   helpInfo("Cara hitung skor","(2 × dampak) + frekuensi + kendali tim. Skor 9–12 masuk Prioritas.")+
+   '</div><fieldset><div class="fish-score-grid">'+scoreOptions(point)+'</div></fieldset><p class="meta" id="fish-score-message" aria-live="polite"></p></section>';
+ showForm("Fishbone",picker+category+area("Penyebab","title",point?.title??"",true)+sourcePicker("sourceId",point?.sourceId,false,"Bukti")+scoring,fd=>{
+   const title=fd.get("title").trim(), category=point?.branch??fd.get("branch"), sourceId=fd.get("sourceId");
+   if(!title)return "Isi pernyataan penyebab.";
+   if(r.points.some(p=>p!==point&&p.branch===category&&p.title.toLocaleLowerCase("id-ID")===title.toLocaleLowerCase("id-ID")))return "Poin ini sudah ada pada kategori yang sama.";
+   const answers=scoreCriteria.map(([key])=>[key,fd.get(key)]);
+   const hasScores=answers.some(([,value])=>value);
+   if(hasScores&&answers.some(([,value])=>!["1","2","3"].includes(value)))return "Isi ketiga kriteria untuk menyimpan skor.";
+   if(!point){point=makeFishPoint(r,category,title,"fish-point-"+state.next++);r.points.push(point);numberCauses();}
+   Object.assign(point,{title,sourceId});
+   if(hasScores){
+     point.scores=Object.fromEntries(answers.map(([key,value])=>[key,Number(value)]));
+     if(point.status==="Gugur")delete point.status;
+   }else delete point.scores;
+   return ()=>fishPointForm(r,point,"Poin tersimpan.");
+ },"Simpan poin");
+ const chooser=dialog.querySelector("#fish-point-picker"), form=dialog.querySelector("form");
+ dialog.classList.add("fish-point-dialog");
+ const snapshot=()=>JSON.stringify([...new FormData(form)]);
+ const initial=snapshot();
+ chooser.onchange=()=>{
+   if(snapshot()!==initial){
+     chooser.value=point?.id??"";
+     dialog.querySelector(".form-error").textContent="Simpan perubahan sebelum berpindah poin.";
+     return;
+   }
+   fishPointForm(r,r.points.find(p=>p.id===chooser.value),"",branch);
+ };
+ const fields=dialog.querySelector(".fish-score fieldset"), message=dialog.querySelector("#fish-score-message");
+ function syncScore(){
+   const answers=scoreCriteria.map(([key])=>[key,form.elements.namedItem(key).value]);
+   const scores=answers.every(([,value])=>value)?Object.fromEntries(answers.map(([key,value])=>[key,Number(value)])):null;
+   message.textContent=scores?rootScore({scores})+" / 12 · "+rootPriority({fishboneId:r.id,scores}):"";
+ }
+ fields.onchange=syncScore;
+ syncScore();
+ chooser.focus({preventScroll:true});
+ if(notice)dialog.querySelector(".form-success").textContent=notice;
+}
+
+function sourceUrl(value){
+ try{
+   const url=new URL(value);
+   return url.protocol==="https:"&&!url.username&&!url.password?url.href:"";
+ }catch{return "";}
+}
+function sourceLink(id){
+ const source=sourceById(id);
+ if(!source)return "—";
+ const url=sourceUrl(source.url);
+ return url?'<a class="text-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.title)+'</a>':
+   esc(source.title)+' <span class="meta">· tautan belum ditambahkan</span>';
+}
+function sourcePicker(key,initial="",required=false,label="Sumber / bukti"){
+ const selected=sourceById(initial);
+ return '<div class="source-picker" data-picker="'+esc(key)+'"><label>'+esc(label)+'<input type="search" data-source-search placeholder="Ketik judul sumber" autocomplete="off"></label><input type="hidden" name="'+esc(key)+'" value="'+esc(selected?.id||"")+'" '+(required?'data-source-required="true"':"")+'><div class="source-options" hidden></div><div class="source-selected meta">'+(selected?sourceLink(selected.id)+' <button type="button" class="source-clear" data-source-clear aria-label="Hapus pilihan sumber">×</button>':"")+'</div></div>';
+}
+function fillSourceOptions(input){
+ const picker=input.closest(".source-picker"), list=picker.querySelector(".source-options");
+ const term=input.value.trim().toLowerCase();
+ const results=state.sources.filter(x=>x.title.toLowerCase().includes(term)).slice(0,8);
+ list.innerHTML=results.length?results.map(x=>'<button type="button" data-source-choice="'+esc(x.id)+'">'+esc(x.title)+(x.url?"":' <small>· belum ada tautan</small>')+'</button>').join(""):'<p class="meta">Judul belum ditemukan.</p>';
+ list.hidden=false;
+}
+function selectSource(picker,id){
+ picker.querySelector('input[type="hidden"]').value=id;
+ picker.querySelector('[data-source-search]').value="";
+ picker.querySelector(".source-options").hidden=true;
+ picker.querySelector(".source-selected").innerHTML=id?sourceLink(id)+' <button type="button" class="source-clear" data-source-clear aria-label="Hapus pilihan sumber">×</button>':"";
+}
+const targetViews={
+ active:{title:"Target Belum Tercapai",label:"Belum tercapai"},
+ achieved:{title:"Target Tercapai",label:"Tercapai"},
+ archived:{title:"Arsip Target",label:"Arsip"}
+};
+const targetViewUrl=view=>view==="active"?"#target":"#target/"+view;
+const studyReached=result=>!!result&&result.value>=result.goal;
+function targetView(t,performance=targetPerformance(t)){
+ if(t.archived)return "archived";
+ return performance.actual>=t.target?"achieved":"active";
+}
+const isAnnualPeriod=period=>/^\d{4}$/.test(period);
+const isMonthlyPeriod=period=>/^\d{4}-(0[1-9]|1[0-2])$/.test(period);
+const targetPeriodFilters=new Map();
+function targetPeriodFields(period){
+ const annual=isAnnualPeriod(period);
+ const choices=[["monthly","Bulanan"],["annual","Sepanjang Tahun"]];
+ if(annual)choices.reverse();
+ return inputSelect("Jenis periode","periodType",choices)+'<div id="target-period-field"></div>';
+}
+function bindTargetPeriodFields(period){
+ const type=dialog.querySelector('[name="periodType"]'), container=dialog.querySelector("#target-period-field");
+ let year=period.slice(0,4), month=isMonthlyPeriod(period)?period.slice(5):today().slice(5,7);
+ function draw(){
+   container.innerHTML=type.value==="annual"?
+     field("Tahun","period",'type="number" min="1900" max="9999" step="1" required value="'+esc(year)+'"'):
+     field("Bulan","period",'type="month" min="1900-01" max="9999-12" required value="'+esc(year+"-"+month)+'"');
+ }
+ type.onchange=()=>{
+   const current=container.querySelector("input").value;
+   if(isAnnualPeriod(current)||isMonthlyPeriod(current))year=current.slice(0,4);
+   if(isMonthlyPeriod(current))month=current.slice(5);
+   draw();
+ };
+ draw();
+}
+function targetPerformance(t){
+ const p=project(t.project);
+ if(!p)return {actual:t.actual};
+ const outcomes=p.archives.filter(a=>Number.isFinite(a.result)).map(a=>({
+   value:a.result,date:a.resultDate,updatedOn:a.resultUpdatedOn,period:a.period,goal:a.goal,baseline:a.baseline??p.baseline,
+   baselinePeriod:a.baselinePeriod,status:"Tercatat",
+   href:cycleUrl(p,"study",a.number)
+ }));
+ outcomes.push(...sorted(p,"outcome").map(u=>({...u,period:p.period,goal:cycleGoal(p),baseline:p.baseline,baselinePeriod:p.baselinePeriod,href:cycleUrl(p,"study")})));
+ const matching=outcomes.findLast(u=>u.period===t.period);
+ const latest=outcomes.at(-1);
+ const previous=latest&&outcomes.findLast(u=>u.href===latest.href&&u.date<latest.date);
+ return {actual:matching?.value??t.actual,matching,latest,previous};
+}
+function studySummary(result){
+ if(!result)return '<span class="meta">Belum ada hasil</span>';
+ const label=n(result.value)+" / "+n(result.goal);
+ return '<div class="study-summary">'+(result.href?'<a class="text-link" href="'+result.href+'">'+esc(label)+'</a>':numeric(label))+
+   '<small>'+esc(periodLabel(result.period))+(result.date?' · s.d. '+esc(shortDate(result.date)):"")+'</small>'+
+   pill(studyReached(result)?"Sasaran tercapai":"Sasaran belum tercapai",studyReached(result)?"":"neutral")+'</div>';
+}
+function targetAttainment(actual,goal,period){
+ const pair='<strong>'+numeric(n(actual)+" / "+n(goal))+'</strong>';
+ const percent=actual/goal*100;
+ return '<div class="attainment'+(percent>=100?' is-met':'')+'">'+pair+'<small>'+n(percent)+'%</small>'+
+   '<small class="kpi-period">'+esc(periodLabel(period))+'</small></div>';
+}
+function pageTargets(view="active"){
+ const config=targetViews[view];
+ const sections='<nav class="actions" aria-label="Status target">'+Object.entries(targetViews).map(([key,item])=>'<a class="btn '+(key===view?"soft":"secondary")+'" href="'+targetViewUrl(key)+'" '+(key===view?'aria-current="page"':"")+'>'+item.label+'</a>').join("")+'</nav>';
+ const records=state.targets.map(t=>({t,progress:targetPerformance(t)}))
+   .filter(({t,progress})=>targetView(t,progress)===view);
+ const periods=[...new Set(records.map(({t})=>t.period))].sort((a,b)=>b.localeCompare(a));
+ const selectedPeriod=targetPeriodFilters.get(view);
+ const filter=periods.includes(selectedPeriod)?selectedPeriod:"";
+ const periodFilter='<div class="filters"><select id="target-period-filter" data-view="'+esc(view)+'" aria-label="Filter periode target"><option value="">Semua periode</option>'+periods.map(period=>'<option value="'+esc(period)+'" '+(period===filter?"selected":"")+'>'+esc(periodLabel(period))+'</option>').join("")+'</select></div>';
+ const rows=records.filter(({t})=>!filter||t.period===filter).map(({t,progress})=>{
+    const p=project(t.project);
+    const status=p?(p.status==="Selesai"?"Bakukan dan Pantau":stageName(p.stage)):targetRoots(t).length?"Analisis":"Belum dianalisis";
+    const tracked='<a class="rowlink" href="#target/'+esc(t.id)+'">'+esc(t.title)+'</a><small>'+esc(t.unit)+'</small>';
+    const date=progress.latest&&(progress.latest.updatedOn||progress.latest.date);
+    const row=[tracked,targetAttainment(progress.actual,t.target,t.period),studySummary(progress.latest),
+      date?esc(shortDate(date,true)):"—",pill(status,p?"blue":"neutral")];
+    if(view==="archived")row.push(action("Hapus permanen","delete-target",t.id,"danger"));
+    return row;
+ });
+ const headers=["Indikator","Aktual / target KPI","Study terakhir","Update Study","Tahap"];
+ if(view==="archived")headers.push("Aksi");
+ return heading(config.title,"",action("Tambah target","new-target"))
+ +card("",'<div class="target-progress-table">'+table(headers,rows,"Belum ada target untuk pilihan ini.",true)+'</div>',sections+periodFilter,"","filter-head target-filters");
+}
+function targetUrl(t,tab="target",detail=""){
+ return "#target/"+esc(t.id)+(tab==="target"?"":"/"+tab+(detail?"/"+esc(detail):""));
+}
+const targetSections=[["target","Rumusan Masalah"],["analisis","Analisis"],["pdsa","PDSA"]];
+function pageTarget(t,tab="target",detail="",cycleNumber){
+ const p=project(t.project), active=targetSections.some(([key])=>key===tab)?tab:"target";
+ const performance=targetPerformance(t);
+ const stage=p&&(stages.some(([key])=>key===detail)?detail:p.stage);
+ const analytic=active==="analisis"&&targetRoots(t).find(r=>r.id===detail);
+ const pageTitle=active==="pdsa"&&stage?stageName(stage):targetSections.find(([key])=>key===active)[1];
+ const tabs='<nav class="target-tabs" aria-label="Area kerja target">'+targetSections.map(([key,label])=>
+   '<a href="'+targetUrl(t,key)+'" '+(active===key?'aria-current="page"':"")+'>'+label+'</a>').join("")+'</nav>';
+ const badge=t.archived?pill("Diarsipkan","neutral"):performance.actual>=t.target?pill("KPI tercapai"):
+   studyReached(performance.latest)?pill("Sasaran PDSA tercapai","blue"):"";
+ const edit=active==="target"&&!t.archived?action("Edit target","edit-target-record",t.id,"secondary"):"";
+ const metadata=dlist([["PIC",t.owner||"Belum ditugaskan"],["Periode KPI",periodLabel(t.period)],["Unit",t.unit||"—"]]);
+ return heading(pageTitle+" · "+t.title,"")
+ +'<section class="card target-overview"><div class="target-overview-row">'+metadata+
+   (badge||edit?'<div class="target-overview-actions">'+badge+edit+'</div>':"")+'</div>'+tabs+'</section>'
+ +(active==="analisis"?targetAnalysis(t,analytic):active==="pdsa"?targetPDSA(t,p,stage,cycleNumber):targetSummary(t,performance));
+}
+function targetSummary(t,performance){
+ const {actual,matching,latest:progress,previous}=performance;
+ const done=actual>=t.target, analyses=targetRoots(t), p=project(t.project);
+ const editProblem=t.archived||(!t.problem&&!analyses.length&&!p)?"—":action(t.problem?"Edit":"Catat","edit-target",t.id,"secondary");
+ const archive=t.archived?'<div class="actions">'+action("Pulihkan","restore-target",t.id,"secondary")+action("Hapus permanen","delete-target",t.id,"danger")+'</div>':action("Arsipkan","archive-target",t.id,"secondary");
+ let analysisStatus;
+ if(analyses.length){
+   analysisStatus=p||t.archived?'<a class="text-link" href="'+targetUrl(t,"analisis")+'">'+analyses.length+' analisis</a>':
+     routeButton("Lanjut Analisis",targetUrl(t,"analisis"));
+ }else if(t.archived){
+   analysisStatus=pill("Belum ada","neutral");
+ }else{
+   analysisStatus=t.problem?action("Buat Analisa","new-root",t.id,p?"secondary":""):action("Catat masalah","edit-target",t.id,p?"secondary":"");
+ }
+ const pdsaStatus=p?routeButton(p.status==="Selesai"?"Lihat hasil PDSA":"Buka "+stageName(p.stage),cycleUrl(p),t.archived?"secondary":"")+ '<small>'+esc(p.status)+'</small>':pill("Belum dimulai","neutral");
+ const attachment=t.archived&&!t.sourceId?"—":action(t.sourceId?"Buka":"Tambah","target-attachment",t.id,"secondary");
+ const rows=[[esc(t.problem||"Belum dicatat"),analysisStatus,pdsaStatus,editProblem,archive,attachment]];
+ const kpiNote=periodLabel(t.period)+(matching?.date?" · s.d. "+shortDate(matching.date):"");
+ const comparison=done?n(actual/t.target*100)+"% tercapai":n(t.target-actual)+" menuju target";
+ const date=progress&&(progress.updatedOn||progress.date);
+ const change=previous?progress.value-previous.value:null;
+ const studyDetails=progress?[
+   ...(date?[["Update terakhir",esc(shortDate(date,true))]]:[]),
+   ...(previous?[["Perubahan sejak "+shortDate(previous.date),n(change)]]:[]),
+   ["Baseline siklus",n(progress.baseline)+(progress.baselinePeriod?" · "+periodLabel(progress.baselinePeriod):"")]
+ ]:[];
+ const study='<div class="target-study-summary">'+studySummary(progress)+'</div>'+
+   (studyDetails.length?'<details class="target-study-details"><summary>Rincian Study</summary>'+dlist(studyDetails)+'</details>':"");
+ const mobileActions=[
+   ...(!t.archived&&editProblem!=="—"?[action("Edit masalah","edit-target",t.id,"secondary")]:[]),
+   ...(attachment!=="—"?[action(t.sourceId?"Buka lampiran":"Tambah lampiran","target-attachment",t.id,"secondary")]:[]),
+   archive
+ ];
+ return '<div class="target-results">'+card("KPI",'<div class="pad">'+metric("Aktual / target",n(actual)+" / "+n(t.target),kpiNote+" · "+comparison)+'</div>')+
+   card("Study terakhir",study)+'</div>'+
+   card("",'<div class="problem-table">'+table(["Masalah","Analisis","PDSA","Edit masalah","Arsipkan","Lampiran"],rows,undefined,true)+'</div>'+
+     '<details class="target-mobile-actions"><summary>Tindakan lain</summary><div class="actions">'+mobileActions.join("")+'</div></details>');
+}
+function targetAttachment(t){
+ const existing=t.sourceId?'<p>'+sourceLink(t.sourceId)+'</p>':"";
+ if(t.archived||!canEdit()){showForm("Lampiran",existing,()=>{},"Tutup");return;}
+ showForm("Lampiran",existing+sourcePicker("sourceId",t.sourceId,false,"Sumber data"),fd=>{
+   t.sourceId=fd.get("sourceId");
+   flash("Lampiran diperbarui");
+ });
+}
+function targetAnalysis(t,analytic){
+ if(analytic)return pageRoot(analytic,true);
+ const list=targetRoots(t), assessments=assessmentEntries().filter(r=>r.targetId===t.id);
+ const shortlist=assessments.filter(r=>rootPriority(r)==="Prioritas"||r.project);
+ const p=project(t.project);
+ const pending=assessments.find(r=>rootPriority(r)==="Belum dinilai");
+ const review=list.find(r=>!isFishbone(r)&&rootPriority(r)==="Perlu verifikasi");
+ let primary="", secondary="";
+ if(!t.archived){
+   if(p)primary=routeButton(p.status==="Selesai"?"Lihat hasil PDSA":"Buka "+stageName(p.stage),cycleUrl(p));
+   else if(shortlist.some(r=>rootPriority(r)==="Prioritas"))primary=action("Mulai PDSA","start-pdsa",t.id);
+   else if(!t.problem)primary=action("Catat masalah","edit-target",t.id);
+   else if(!list.length)primary=action("Buat Analisa","new-root",t.id);
+   else if(pending)primary=action("Nilai penyebab",pending.fishboneId?"edit-fish-point":"score-root",pending.id);
+   else if(review)primary=routeButton("Tinjau penyebab",assessmentUrl(review));
+   else primary=action("Tambah analisis","new-root",t.id);
+   if(t.problem&&list.length&&(p||shortlist.length||pending||review)){
+     secondary=action("Tambah analisis","new-root",t.id,"secondary");
+   }
+ }
+ return card("",analysisRows(list),primary+secondary)
+ +(shortlist.length?card("Penyebab prioritas",rootTable(shortlist,false,p?"plan":"")):"");
+}
+function targetPDSA(t,p,stage,cycleNumber){
+ if(!p){
+   return card("PDSA",'<div class="pad"><p>Belum ada siklus.</p><div class="tagline">'+routeButton("Buka Analisis",targetUrl(t,"analisis"),"soft")+'</div></div>',
+     helpInfo("Cara memulai PDSA","Pilih penyebab prioritas di tab Analisis, lalu pilih Mulai PDSA."));
+ }
+ return cycleContent(p,stage,cycleNumber)
+ +'<details class="card compact-disclosure"><summary>Info siklus</summary><div class="pad">'+dlist([["PIC siklus",p.owner],["Target KPI",n(t.target)+" · "+periodLabel(t.period)],["Sumber baseline",p.source]])+(p.sourceId?'<div class="tagline">'+sourceLink(p.sourceId)+'</div>':"")+'</div></details>'
+ +cycleHistory(p,cycleNumber);
+}
+function changeTargetArchive(t,archive){
+ if(!t||!!t.archived===archive)return;
+ if(archive){
+    showForm("Arsipkan target",'<p>'+esc(t.title)+'</p><p class="meta">Target akan masuk ke daftar Arsip. Riwayat analisis dan proyek tetap tercatat.</p>',()=>{
+       t.archived=true;location.hash=targetViewUrl("archived");flash("Target diarsipkan");
+    },"Arsipkan");
+ }else{
+    t.archived=false;location.hash=targetViewUrl(targetView(t));render();flash("Target dipulihkan");
+ }
+}
+function targetDeletionImpact(t){
+ const roots=targetRoots(t), assessments=assessmentEntries();
+ const analysisIds=new Set([...roots,...assessments.filter(a=>a.targetId===t.id)].map(a=>a.id));
+ const linkedProjects=new Set([t.project,...roots.map(r=>r.project),...assessments.filter(a=>a.targetId===t.id).map(a=>a.project)]);
+ const sharedProjects=new Set([...state.targets,...state.roots,...assessments]
+   .filter(record=>(record.targetId??record.id)!==t.id).map(record=>record.project));
+ const projects=state.projects.filter(p=>(linkedProjects.has(p.id)||analysisIds.has(p.rootId))&&!sharedProjects.has(p.id));
+ return {roots,analysisIds,projects};
+}
+function withoutProjectLinks(snapshot,projectIds){
+ const unlink=item=>projectIds.has(item.project)?{...item,project:""}:item;
+ return {
+   ...snapshot,
+   targets:snapshot.targets.map(unlink),
+   roots:snapshot.roots.map(root=>{
+     const updated=unlink(root);
+     return isFishbone(root)?{...updated,points:root.points.map(unlink)}:updated;
+   }),
+   priorities:snapshot.priorities.map(unlink),
+   problems:snapshot.problems.map(item=>projectIds.has(item.project)?{
+     ...item,project:"",status:item.status==="Dalam proyek"?"Siap dinilai":item.status
+   }:item)
+ };
+}
+function deleteTarget(t){
+ if(!t?.archived)return;
+ const {roots,analysisIds,projects}=targetDeletionImpact(t);
+ const projectIds=new Set(projects.map(p=>p.id));
+ const history=[
+   roots.length?roots.length+" analisis, termasuk poin dan skor akar masalah":"",
+   projects.length?projects.reduce((count,p)=>count+1+p.archives.length,0)+" siklus PDSA, termasuk rencana uji, log pelaksanaan, hasil Study, dan keputusan Act":""
+ ].filter(Boolean);
+ const confirmation='<p><strong>'+esc(t.title)+'</strong> · '+esc(periodLabel(t.period))+'</p>'+
+   (history.length?'<div class="notice warning"><p>Riwayat berikut ikut terhapus.</p><ul>'+history.map(text=>'<li>'+esc(text)+'</li>').join("")+'</ul></div>':"")+
+   '<p>Target akan dihapus permanen. Penghapusan ini tidak bisa dibatalkan.</p>';
+ showForm("Hapus target secara permanen",confirmation,()=>{
+   if(!targetById(t.id)?.archived)return "Target sudah tidak ada di Arsip.";
+   const next=withoutProjectLinks({
+     ...state,
+     targets:state.targets.filter(item=>item.id!==t.id),
+     roots:state.roots.filter(r=>r.targetId!==t.id),
+     projects:state.projects.filter(p=>!projectIds.has(p.id)).map(p=>{
+       const updated={...p};
+       if(analysisIds.has(p.rootId))delete updated.rootId;
+       if(p.customIdeas)updated.customIdeas=p.customIdeas.map(i=>analysisIds.has(i.assessmentId)?{...i,assessmentId:""}:i);
+       return updated;
+     })
+   },projectIds);
+   state=next;
+   location.hash=targetViewUrl("archived");
+   flash("Target dihapus permanen");
+ },"Hapus permanen","danger");
+}
+function deleteProject(p){
+ if(!p)return;
+ const cycleCount=p.archives.length+1;
+ const details='<p><strong>'+esc(p.title)+'</strong> · '+esc(periodLabel(p.period))+'</p>'+
+   '<div class="notice warning">Proyek dan '+cycleCount+' siklus PDSA akan dihapus, termasuk rencana uji, log pelaksanaan, hasil Study, dan keputusan Act. Penghapusan ini tidak bisa dibatalkan.</div>'+
+   (targetForProject(p)?'<p class="meta">Target dan analisis akar masalah tetap tersimpan. Hasil Study dari proyek ini dilepas dari capaian Target.</p>':"");
+ showForm("Hapus proyek secara permanen",details,()=>{
+   if(!project(p.id))return "Proyek sudah dihapus.";
+   const next=withoutProjectLinks({...state,projects:state.projects.filter(item=>item.id!==p.id)},new Set([p.id]));
+   state=next;
+   location.hash="#proyek";
+   flash("Proyek dihapus permanen");
+ },"Hapus permanen","danger");
+}
+function fishPointButton(point,label){return action(label,"edit-fish-point",point.id,"link-button");}
+function assessmentControl(r,label){
+ return r.fishboneId?fishPointButton(r,label):'<a class="text-link" href="'+assessmentUrl(r)+'">'+esc(label)+'</a>';
+}
+function planAction(r){
+ const linked=project(r.project);
+ if(linked)return routeButton("Buka Plan",cycleUrl(linked,"plan"),"secondary");
+ const t=targetById(r.targetId);
+ if(rootPriority(r)!=="Prioritas"||t.archived||project(t.project)?.status==="Selesai")return "";
+ return action("Masukkan ke Plan","root-project",r.id,"secondary");
+}
+function rankCauses(entries){
+ return [...entries].sort((a,b)=>
+   Number(rootPriority(b)==="Prioritas")-Number(rootPriority(a)==="Prioritas")||
+   (rootScore(b)??-1)-(rootScore(a)??-1)||
+   (b.scores?.impact??0)-(a.scores?.impact??0)||
+   a.title.localeCompare(b.title,"id"));
+}
+function rootTable(entries,showTarget=false,mode=""){
+ const rows=rankCauses(entries);
+ const cells=rows.map(r=>{
+   const score=rootScore(r);
+   const details=[r.fishboneId?r.branch:r.method,showTarget?targetById(r.targetId)?.title:""].filter(Boolean).join(" · ");
+   const t=targetById(r.targetId);
+   const next=mode==="plan"?planAction(r):"";
+   const label=codedName(r.code,r.title);
+   const cause=mode==="monitor"?'<a class="text-link" href="'+targetUrl(t,"analisis")+'">'+esc(label)+'</a>':assessmentControl(r,label);
+   return [
+     cause+'<small>'+esc(details)+'</small>',
+     '<div class="assessment-result"><div class="assessment-outcome">'+(score===null?"":numeric(score+" / 12"))+statusPill(rootPriority(r))+'</div>'+(next?'<div class="assessment-action">'+next+'</div>':"")+'</div>'
+   ];
+ });
+ return '<div class="assessment-list">'+table(["Penyebab","Hasil"],cells,"Belum ada poin.")+'</div>';
+}
+function pageRoot(r,embedded=false){
+ const t=targetById(r.targetId);
+ if(isFishbone(r))return pageFishbone(r,t,embedded);
+ const detail='<div class="pad why-chain">'+r.steps.map((step,i)=>'<div><span class="pill blue">'+esc(r.code? r.code+"."+(i+1):"Mengapa "+(i+1))+'</span><p>'+esc(step)+'</p></div>').join("")+'</div>';
+ const actions=routeButton("Daftar analisis",targetUrl(t,"analisis"),"secondary")+(!t.archived?action("Edit analisis","edit-root",r.id,"secondary"):"")+(!t.archived&&r.status==="Terverifikasi"?action("Beri skor","score-root",r.id):"");
+ return (embedded?'<div class="section-toolbar"><h2>'+esc(codedName(r.code,r.title))+'</h2><div class="actions">'+actions+'</div></div>':heading(codedName(r.code,r.title),t.title,actions))
+ +card("5 Why",detail,helpInfo("Masalah yang dianalisis",t.problem))+assessmentDetails(r);
+}
+function assessmentDetails(r){
+ const priority=rootPriority(r);
+ const evidence=r.fishboneId?card("Bukti",'<div class="pad">'+sourceLink(r.sourceId)+'</div>'):
+   card("Verifikasi dan bukti",'<div class="pad">'+dlist([["Status",r.status],["Hasil verifikasi",r.note||"Belum dicatat"]])+'<div class="tagline">'+sourceLink(r.sourceId)+'</div></div>');
+ return '<div class="split">'+evidence
+ +card("Skor dan tindak lanjut",'<div class="pad">'+dlist([["Keputusan",priority],["Total skor",rootScore(r)===null?"Belum dinilai":rootScore(r)+" / 12"]])+(r.scores?'<p class="meta score-detail">Dampak '+r.scores.impact+' × 2 + frekuensi '+r.scores.frequency+' + kendali '+r.scores.control+'</p>'+(r.rationale?'<p class="meta">'+esc(r.rationale)+'</p>':""):"")+'</div>')+'</div>';
+}
+function pageRootPriority(){
+ const active=assessmentEntries().filter(r=>!targetById(r.targetId).archived);
+ const priority=active.filter(r=>rootPriority(r)==="Prioritas"||r.project);
+ const remaining=active.filter(r=>!priority.includes(r));
+ const others=remaining.filter(r=>["Cadangan","Pantau"].includes(rootPriority(r)));
+ const unscored=remaining.filter(r=>rootPriority(r)==="Belum dinilai");
+ const waiting=remaining.filter(r=>rootPriority(r)==="Perlu verifikasi"), dropped=remaining.filter(r=>rootPriority(r)==="Gugur");
+ const formula=helpInfo("Cara hitung skor","(2 × dampak) + frekuensi + kendali tim. Skor 9–12 Prioritas, 7–8 Cadangan, 4–6 Pantau. Jika seri, dahulukan dampak yang lebih besar.");
+ const collapse=(label,entries)=>entries.length?'<details class="card compact-disclosure"><summary>'+label+' · '+entries.length+'</summary>'+rootTable(entries,true,"monitor")+'</details>':"";
+ return heading("Prioritas","",formula)
+ +card("Penyebab prioritas",rootTable(priority,true,"monitor"))
+ +collapse("Penilaian lain",others)+collapse("Belum dinilai",unscored)+collapse("Menunggu verifikasi",waiting)+collapse("Gugur",dropped);
+}
+function pageSources(){
+ const items=state.sources;
+ return heading("Sumber Data","",action("Tambah sumber","new-source")+helpInfo("Cara memakai sumber","Daftarkan judul dan tautan file sekali. Cari judul saat mengisi bukti atau baseline."))
+ +card("Daftar sumber",'<div id="source-register">'+sourceRows(items)+'</div>','<div class="filters"><input type="search" id="source-filter" placeholder="Cari judul sumber" aria-label="Cari judul sumber"></div>');
+}
+function sourceRows(items){return table(["Judul file","Akses tautan","Catatan","Aksi"],items.map(x=>[
+ '<strong>'+esc(x.title)+'</strong>',sourceUrl(x.url)?'<a class="text-link" href="'+esc(sourceUrl(x.url))+'" target="_blank" rel="noopener noreferrer">Buka tautan</a>':pill("Belum ada tautan","neutral"),esc(x.notes||"—"),action("Edit","edit-source",x.id,"secondary")
+ ]),"Sumber tidak ditemukan.",true);}
+function editSource(x){
+ showForm(x?"Edit sumber":"Tambah sumber",field("Judul file","title",'required maxlength="125" value="'+esc(x?.title||"")+'"')+field("Tautan akses tim","url",'type="url" required placeholder="https://" value="'+esc(x?.url||"")+'"')+area("Catatan","notes",x?.notes||""),fd=>{
+  const title=fd.get("title").trim(),raw=fd.get("url").trim();let url;
+  try{url=new URL(raw);}catch{return "Masukkan URL yang valid.";}
+  if(!sourceUrl(url.href))return "Gunakan URL HTTPS tanpa kredensial.";
+  if(!title||state.sources.some(s=>s.id!==x?.id&&s.title.toLowerCase()===title.toLowerCase()))return "Gunakan judul sumber yang unik.";
+  const entry={title,url:url.href,notes:fd.get("notes").trim()};
+  if(x)Object.assign(x,entry);else state.sources.push({...entry,id:"src-"+state.next++});
+  flash("Sumber data tersimpan");
+ });
+}
+function targetForm(t,editRecord=false){
+ const edit=!!t, hasMeasures=!edit||editRecord;
+ if(t?.archived)return;
+ const measureFields=hasMeasures?
+   field("Nama indikator","title",'required maxlength="90" value="'+esc(t?.title??"")+'"')
+   +field("Unit","unit",'required maxlength="65" value="'+esc(t?.unit??"")+'"')
+   +targetPeriodFields(t?.period??today().slice(0,7))
+   +field("Aktual","actual",'type="number" required min="0" step="any" value="'+esc(t?.actual??"")+'"')
+   +field("Target","target",'type="number" required min="0.01" step="any" value="'+esc(t?.target??"")+'"'):"";
+ const caption=edit?(editRecord?"Edit target":"Catat pernyataan masalah"):"Tambah target";
+ const extras=area("Pernyataan masalah","problem",t?.problem||"",!hasMeasures)+field("PIC identifikasi","owner",'maxlength="75" value="'+esc(t?.owner||"")+'"')+sourcePicker("sourceId",t?.sourceId,false,"Sumber data");
+ const content=edit?extras:'<details class="form-extras"><summary>Detail tambahan</summary>'+extras+'</details>';
+ showForm(caption,measureFields+content,fd=>{
+    const problem=fd.get("problem").trim(),owner=fd.get("owner").trim(),sourceId=fd.get("sourceId");
+    if(!hasMeasures&&!problem)return "Isi pernyataan masalah.";
+    const values={problem,owner,sourceId};
+    if(hasMeasures){
+      const title=fd.get("title").trim(),unit=fd.get("unit").trim(),actual=Number(fd.get("actual")),target=Number(fd.get("target"));
+      const period=fd.get("period"),annual=fd.get("periodType")==="annual";
+      if(!title||!unit)return "Isi nama indikator dan unit.";
+      if(annual?!isAnnualPeriod(period):!isMonthlyPeriod(period))return annual?"Pilih tahun yang valid.":"Pilih bulan dan tahun yang valid.";
+      if(!edit&&actual>=target)return "Untuk target baru, angka aktual harus di bawah target.";
+      Object.assign(values,{title,unit,actual,target,period});
+    }
+    if(edit)Object.assign(t,values);
+    else {
+      t={id:"t-"+state.next++,...values};state.targets.push(t);location.hash="#target/"+t.id;
+    }
+    flash(hasMeasures?"Target tersimpan":"Pernyataan masalah tersimpan");
+ });
+ if(hasMeasures)bindTargetPeriodFields(t?.period??today().slice(0,7));
+}
+const rootDraftLimit=320;
+function draftRootStatement(method,entries){
+ const clauses=entries.map(value=>value.trim().replace(/^(?:[-•–]\s*|\d+[.)]\s*)/u,"").replace(/^karena\s+/i,"").replace(/\s+/g," ").replace(/[.!?]+$/,"").trim()).filter(Boolean);
+ const parts=method==="5 Why"?clauses.slice(-1):[...new Set(clauses)];
+ const draft=parts.map(part=>part.charAt(0).toLocaleUpperCase("id-ID")+part.slice(1)).join(". ");
+ if(draft.length<=rootDraftLimit)return draft;
+ const clipped=draft.slice(0,rootDraftLimit-1);
+ const lastSpace=clipped.lastIndexOf(" ");
+ return (lastSpace>0?clipped.slice(0,lastSpace):clipped).trimEnd()+"…";
+}
+function starterAnalysis(t){
+ return {
+   why:[
+    "Tahapan yang menghasilkan capaian "+t.title+" mungkin belum memenuhi volume yang direncanakan.",
+    "Sebagian proses mungkin tertunda atau berhenti sebelum hasil tercatat.",
+    "Penundaan atau proses yang berhenti mungkin belum terlihat per tahap.",
+    "Setiap tahap mungkin belum mempunyai catatan status dan tenggat yang konsisten.",
+    "Alur pemantauan mungkin belum menetapkan PIC dan tindak lanjut ketika proses tertunda."
+   ],
+   fish:[
+    "Perlu cek penugasan PIC dan koordinasi antarpetugas di "+t.unit+".",
+    "Perlu petakan tahapan proses dan lihat di mana pekerjaan tertunda.",
+    "Perlu cek apakah sistem mencatat status di tiap tahapan.",
+    "Perlu cek kelengkapan dokumen, informasi, atau sarana pendukung proses.",
+    "Perlu cocokan definisi indikator, periode, dan kelengkapan data sumber.",
+    "Perlu cek perubahan permintaan, jadwal, dan kapasitas layanan."
+   ],
+   check:"Telaah sumber indikator untuk "+periodLabel(t.period)+". Bandingkan tahapan proses dengan hasil aktual, lalu periksa dugaan bersama PIC "+t.unit+"."
+ };
+}
+
+function rootForm(t,r){
+ if(t.archived)return;
+ if(r&&isFishbone(r)){editFishboneSummary(r);return;}
+ const savedFishbone=targetRoots(t).find(isFishbone);
+ const methods=savedFishbone?["5 Why"]:["5 Why",fishboneMethod];
+ const existingLink=savedFishbone?'<p class="meta">Sudah ada Fishbone untuk target ini. <a class="text-link" href="'+assessmentUrl(savedFishbone)+'" data-dismiss>Buka Fishbone untuk menambah poin</a>.</p>':"";
+ const methodControl=r?"":inputSelect("Metode analisis","method",methods.map(x=>[x,x]))+existingLink;
+ let autoDraft=!r?.title||r.generatedTitle===r.title;
+ const statusControl=inputSelect("Status verifikasi","status",[...new Set([r?.status??"Dugaan","Dugaan","Terverifikasi","Gugur"])].map(x=>[x,x]));
+ showForm(r?"Edit analisis akar masalah":"Analisis akar masalah",methodControl+'<section class="ai-fill"><div class="actions"><button type="button" class="btn soft" id="fill-analysis">Fill by AI</button><span class="pill neutral">Simulasi</span>'+helpInfo("Cara kerja Fill by AI","Mengisi kolom kosong dengan contoh dugaan. Cek dengan bukti sebelum verifikasi.")+'</div><p id="fill-analysis-note" class="meta" aria-live="polite"></p></section><div id="method-fields"></div>'+area("Rumusan akar masalah","title",r?.title||"",true)+'<div class="actions"><button type="button" class="btn secondary" id="root-draft">Susun rumusan otomatis</button><span id="root-draft-hint" class="meta" aria-live="polite"></span></div>'+'<div id="root-verification">'+sourcePicker("sourceId",r?.sourceId)+area("Hasil verifikasi atau rencana pengecekan","note",r?.note||"")+statusControl+'</div>',fd=>{
+   const method=r?.method??fd.get("method"),status=method==="5 Why"?fd.get("status"):"Dugaan",title=fd.get("title").trim(),note=fd.get("note").trim(),sourceId=fd.get("sourceId");
+   if(!title)return "Tulis rumusan akar masalah.";
+   if(status==="Terverifikasi"&&(!sourceById(sourceId)?.url||!note))return "Pilih sumber bukti yang sudah memiliki tautan dan isi hasil verifikasi.";
+   let steps=[],branch="",bones={};
+   if(method==="5 Why"){
+      const answers=Array.from({length:5},(_,i)=>fd.get("why"+i).trim());
+      steps=answers.filter(Boolean);
+      if(steps.length<2||steps.some((step,i)=>step!==answers[i]))return "Isi minimal dua jawaban Mengapa secara berurutan.";
+   }else{
+      branch=fd.get("branch");
+      bones=Object.fromEntries(fishboneOptions.map((label,i)=>[label,fd.get("fish"+i).split("\n").map(x=>x.trim()).filter(Boolean)]));
+      if(!bones[branch]?.length)return "Isi dugaan penyebab pada kategori akar yang dipilih.";
+      steps=bones[branch];
+   }
+   if(title.length>rootDraftLimit)return "Ringkas rumusan hingga "+rootDraftLimit+" karakter.";
+   if(method===fishboneMethod){
+     const existing=targetRoots(t).find(isFishbone);
+     if(existing)return "Fishbone sudah ada untuk masalah ini. Buka analisis yang tersimpan untuk menambahkan poin.";
+     const analysis={id:"root-user-"+state.next++,targetId:t.id,method,title};
+     analysis.points=fishboneOptions.flatMap(category=>[...new Set(bones[category])].map(cause=>makeFishPoint(analysis,category,cause,"fish-point-"+state.next++)));
+     state.roots.push(analysis);
+     numberCauses();
+     location.hash=targetUrl(t,"analisis",analysis.id);
+     flash("Fishbone tersimpan");
+     return;
+   }
+   const result={method,status,title,note,sourceId,steps,branch,bones,generatedTitle:autoDraft?title:null};
+   if(r){
+     const significant=["status","title","sourceId","note","steps","branch","bones"].some(key=>JSON.stringify(result[key])!==JSON.stringify(r[key]));
+     Object.assign(r,result);
+     if(significant&&!r.project){delete r.scores;}
+   }else{r={id:"root-user-"+state.next++,targetId:t.id,...result};state.roots.push(r);numberCauses();}
+   location.hash=targetUrl(t,"analisis",r.id);flash("Analisis tersimpan");
+ });
+ function renderMethod(){
+   const method=r?.method??dialog.querySelector('[name="method"]').value;
+   dialog.querySelector("#root-verification").hidden=method!== "5 Why";
+   const html=method==="5 Why"?Array.from({length:5},(_,i)=>area("Mengapa "+(i+1),"why"+i,r?.steps[i]??"",i<2)).join("")
+     :'<div class="actions"><span class="meta">Satu poin per baris</span>'+helpInfo("Cara isi Fishbone","Isi kategori yang relevan, lalu simpan. Bukti, verifikasi, dan skor dikelola untuk tiap poin.")+'</div>'+fishboneOptions.map((label,i)=>area(label,"fish"+i,(r?.bones?.[label]??(r?.branch===label?r?.steps:[])??[]).join("\n"))).join("")+inputSelect("Kategori akar yang ditelusuri","branch",[...new Set([r?.branch||fishboneOptions[0],...fishboneOptions])].map(x=>[x,x]));
+   dialog.querySelector("#method-fields").innerHTML=html;
+ }
+ const select=dialog.querySelector('[name="method"]'), title=dialog.querySelector('[name="title"]');
+ const analysis=dialog.querySelector("#method-fields"), hint=dialog.querySelector("#root-draft-hint");
+ title.maxLength=rootDraftLimit;
+ function refreshDraft(force=false){
+   const method=r?.method??select.value;
+   const branch=method==="5 Why"?null:analysis.querySelector('[name="branch"]').value;
+   const entries=method==="5 Why"?
+     [...analysis.querySelectorAll("textarea")].map(el=>el.value):
+     analysis.querySelector('[name="fish'+fishboneOptions.indexOf(branch)+'"]').value.split("\n");
+   const draft=draftRootStatement(method,entries);
+   if(!draft){
+     if(autoDraft)title.value="";
+     hint.textContent=method==="5 Why"?"Isi jawaban Mengapa untuk menyusun draf.":"Isi dugaan pada kategori akar yang dipilih.";
+     return;
+   }
+   if(force||autoDraft){
+     title.value=draft;
+     autoDraft=true;
+     hint.textContent=method==="5 Why"?"Draf dari jawaban terakhir. Rumusan bisa diedit.":"Draf dari kategori "+branch+". Rumusan bisa diedit.";
+   }else{
+     hint.textContent="Rumusan manual. Gunakan tombol untuk menggantinya dengan draf.";
+   }
+ }
+ title.oninput=()=>{autoDraft=!title.value.trim();if(!autoDraft)hint.textContent="Rumusan manual. Perubahan analisis tidak menimpa tulisan ini.";};
+ analysis.oninput=()=>refreshDraft();
+ analysis.onchange=()=>refreshDraft();
+ dialog.querySelector("#root-draft").onclick=()=>refreshDraft(true);
+ const fillNote=dialog.querySelector("#fill-analysis-note");
+ dialog.querySelector("#fill-analysis").onclick=()=>{
+   const method=r?.method??select.value, example=starterAnalysis(t);
+   const content=method==="5 Why"?example.why:example.fish;
+   const fields=[...analysis.querySelectorAll("textarea")];
+   const empty=fields.map((field,index)=>[field,index]).filter(([field])=>!field.value.trim());
+   if(!empty.length){fillNote.textContent="Semua kolom analisis sudah terisi. Lo bisa mengedit isinya langsung.";return;}
+   for(const [field,index] of empty)field.value=content[index];
+   if(method!=="5 Why"&&empty.length===fields.length)analysis.querySelector('[name="branch"]').value="Metode";
+   const note=dialog.querySelector('[name="note"]');
+   if(!note.value.trim())note.value=example.check;
+   const status=dialog.querySelector('[name="status"]');
+   if(status)status.value="Dugaan";
+   refreshDraft();
+   fillNote.textContent="Draf dugaan terisi. Cek tiap penyebab dengan bukti sebelum mengubah status.";
+ };
+ if(select)select.onchange=()=>{renderMethod();refreshDraft();};
+ renderMethod();
+ refreshDraft();
+}
+function scoreRoot(r){
+ if(r.status!=="Terverifikasi"||targetById(r.targetId).archived)return;
+ showForm(r.fishboneId?"Beri skor poin Fishbone":"Beri skor akar masalah",'<p>'+esc(r.title)+'</p><div class="hint">Skor 9–12 Prioritas · 7–8 Cadangan · 4–6 Pantau</div>'+scoreCriteria.map(([key,label,help,weight])=>inputSelect(label+(weight>1?" · bobot 2":""),key,[r.scores?.[key]??"",1,2,3].filter((x,i,a)=>a.indexOf(x)===i).map(v=>[String(v),v?help.split(" · ")[v-1]:"Pilih skor"]))).join("")+area("Alasan penilaian","rationale",r.rationale||"",true),fd=>{
+  const reason=fd.get("rationale").trim();if(!reason)return "Catat alasan penilaian.";
+  r.scores=Object.fromEntries(scoreCriteria.map(([key])=>[key,Number(fd.get(key))]));r.rationale=reason;flash("Skor tersimpan · "+rootPriority(r));
+ });
+}
+function projectFromRoot(r){
+ const t=r&&targetById(r.targetId);
+ const existing=t&&project(t.project);
+ if(!existing||existing.status==="Selesai"||t.archived||rootPriority(r)!=="Prioritas"||r.project)return;
+ r.project=existing.id;
+ location.hash=cycleUrl(existing,"plan");
+ flash("Poin prioritas masuk Plan");
+}
+function startProject(t){
+ if(!t||t.archived||project(t.project))return;
+ const eligible=rankCauses(assessmentEntries().filter(r=>r.targetId===t.id&&rootPriority(r)==="Prioritas"));
+ if(!eligible.length)return;
+ const source=sourceById(t.sourceId);
+ const start=new Date(today().slice(0,7)+"-01T00:00:00Z");
+ start.setUTCMonth(start.getUTCMonth()+1);
+ const month=start.toISOString().slice(0,7);
+ const cause=eligible.length>1?inputSelect("Penyebab prioritas","assessmentId",[
+   ["","Pilih penyebab"],...eligible.map(r=>[r.id,codedName(r.code,r.title)])
+ ]):dlist([["Penyebab prioritas",esc(codedName(eligible[0].code,eligible[0].title))]]);
+ const context='<div class="hint"><strong>'+esc(t.title)+'</strong>'+dlist([["Baseline",n(t.actual)+" · "+periodLabel(t.period)]])+
+   (source?'<p class="meta">'+sourceLink(source.id)+'</p>':"")+'</div>';
+ showForm("Mulai PDSA",context+cause+field("PIC siklus","owner",'required maxlength="70" value="'+esc(t.owner||"")+'"')
+ +field("Bulan siklus","period",'type="month" required value="'+esc(month)+'"')
+ +cycleGoalSummary(t)
+ +(source?"":sourcePicker("sourceId","",true,"Sumber baseline")),fd=>{
+   const assessment=eligible.length===1?eligible[0]:eligible.find(r=>r.id===fd.get("assessmentId"));
+   if(!assessment)return "Pilih penyebab prioritas.";
+   if(source)fd.set("sourceId",source.id);
+   return addProject(fd,assessment);
+ },"Mulai PDSA");
+}
+
+function clone(value){return JSON.parse(JSON.stringify(value));}
+function emptyWorkspace(){return {next:1,projects:[],priorities:[],problems:[],targets:[],roots:[],sources:[]};}
+let state=emptyWorkspace(), revision=0, access=null, working=false, pendingNotice=null;
+function applyWorkspace(payload){
+ state=payload.data;
+ revision=payload.revision;
+ access=payload.role;
+ state.roots.forEach(migrateFishbonePoints);
+ numberCauses();
+ for(const p of state.projects){
+   p.customIdeas??=[];
+   numberProjectIdeas(p);
+ }
+}
+const main=document.getElementById("main"), dialog=document.getElementById("dialog");
+const fmt=new Intl.NumberFormat("id-ID",{maximumFractionDigits:1});
+const n=v=>fmt.format(v);
+function esc(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+const shortDate=(date,year=false)=>new Intl.DateTimeFormat("id-ID",{day:"numeric",month:"short",...(year?{year:"numeric"}:{}),timeZone:"UTC"}).format(new Date(date+"T00:00:00Z"));
+const periodLabel=period=>isAnnualPeriod(period)?"Sepanjang "+period:new Intl.DateTimeFormat("id-ID",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(period+"-01T00:00:00Z"));
+const ideas=p=>p.customIdeas??[];
+function numberProjectIdeas(p){
+ const entries=p.archives.flatMap(archive=>archive.ideas??[]).concat(ideas(p));
+ const ideaCodes=new Map(entries.filter(i=>i.code).map(i=>[i.id,i.code]));
+ const manualKey=text=>String(text??"").trim().toLocaleLowerCase("id-ID");
+ const manualCodes=new Map(entries.filter(i=>i.causeCode?.startsWith("M")).map(i=>[manualKey(i.cause),i.causeCode]));
+ let nextIdea=1+Math.max(0,...Array.from(ideaCodes.values(),code=>Number(code.slice(1))||0));
+ let nextManual=Math.max(p.nextManualCause??1,1+Math.max(0,...Array.from(manualCodes.values(),code=>Number(code.slice(1))||0)));
+ const target=targetForProject(p);
+ const causes=target?assessmentEntries().filter(a=>a.targetId===target.id):[];
+ for(const idea of entries){
+   if(!ideaCodes.has(idea.id))ideaCodes.set(idea.id,recordCode("I",nextIdea++));
+   idea.code=ideaCodes.get(idea.id);
+   if(idea.causeCode)continue;
+   const key=manualKey(idea.cause);
+   const exact=causes.filter(a=>manualKey(a.title)===key);
+   const match=idea.assessmentId?causes.find(a=>a.id===idea.assessmentId):exact.length===1?exact[0]:null;
+   if(match){
+     idea.assessmentId=match.id;
+     idea.causeCode=match.code;
+   }else{
+     if(!manualCodes.has(key))manualCodes.set(key,recordCode("M",nextManual++));
+     idea.causeCode=manualCodes.get(key);
+   }
+ }
+ p.nextManualCause=nextManual;
+}
+const project=id=>state.projects.find(p=>p.id===id);
+const targetForProject=p=>state.targets.find(t=>t.project===p.id);
+function cycleGoal(p){
+ return p.status==="Selesai"?p.goal:targetForProject(p)?.target??p.goal;
+}
+function cycleGoalSummary(t){
+ return '<div class="hint">'+dlist([["Sasaran siklus",n(t.target)+" · Target KPI "+periodLabel(t.period)]])+'</div>';
+}
+const cycleUrl=(p,stage=p.stage,number)=>{
+ const t=targetForProject(p);
+ const path=t?targetUrl(t,"pdsa",stage):"#siklus/"+esc(p.id)+"/"+stage;
+ return number?path+"/"+esc(number):path;
+};
+const projectUrl=p=>targetForProject(p)?cycleUrl(p):"#proyek/"+p.id;
+function sorted(p,metric){return p.updates.filter(u=>u.status!=="Digantikan"&&(!metric||u.metric===metric)).sort((a,b)=>a.date.localeCompare(b.date));}
+const latest=(p,metric="outcome")=>sorted(p,metric).at(-1);
+const value=u=>u.metric==="outcome"?u.value:(u.num/u.den)*100;
+const updateText=u=>u.metric==="outcome"?n(u.value):n(value(u))+"%";
+function ideaName(p,id){
+ const idea=ideas(p).find(item=>item.id===id);
+ return idea?codedName(idea.code,idea.title):"Indikator utama";
+}
+const stageName=s=>stages.find(([id])=>id===s)?.[1]??"Plan";
+const pill=(label,tone="")=>'<span class="pill '+tone+'">'+esc(label)+'</span>';
+const statusPill=status=>pill(status,["Berjalan","Tercatat","Terverifikasi","Prioritas","Adopsi","Selesai"].includes(status)?"":(["Perlu verifikasi","Adaptasi"].includes(status)?"warm":"neutral"));
+function helpInfo(label,message,warning=false){
+ if(!message)return "";
+ return '<span class="help"><button type="button" class="help-button '+(warning?"warning":"")+'" data-help aria-expanded="false" aria-label="'+esc(label)+'">'+(warning?"!":"i")+'</button><span class="help-copy" role="note">'+esc(message)+'</span></span>';
+}
+const routeButton=(text,href,tone="")=>'<a class="btn '+tone+'" href="'+href+'">'+esc(text)+'</a>';
+const action=(text,cmd,id="",tone="")=>'<button type="button" class="btn '+tone+'" data-cmd="'+cmd+'" data-id="'+esc(id)+'">'+esc(text)+'</button>';
+const heading=(title,subtitle,actions="",eyebrow="")=>'<section class="head"><div>'+(eyebrow?'<div class="eyebrow">'+esc(eyebrow)+'</div>':"")+'<h1>'+esc(title)+'</h1>'+(subtitle?'<p>'+esc(subtitle)+'</p>':"")+'</div>'+(actions?'<div class="head-actions">'+actions+'</div>':"")+'</section>';
+const metric=(label,val,detail)=>'<div class="metric"><span class="metric-label">'+esc(label)+'</span><b>'+esc(val)+'</b><span class="meta">'+esc(detail)+'</span></div>';
+const card=(title,body,extra="",description="",cls="")=>{
+ const heading=title?'<div><h2>'+esc(title)+'</h2>'+(description?'<p class="meta">'+esc(description)+'</p>':"")+'</div>':"";
+ return '<section class="card">'+(heading||extra?'<div class="card-top '+cls+'">'+heading+extra+'</div>':"")+body+'</section>';
+};
+function table(headers,rows,empty="Belum ada data.",responsive=false){
+ if(!rows.length)return '<div class="empty">'+esc(empty)+'</div>';
+ return '<div class="table-wrap'+(responsive?' responsive-table':'')+'" tabindex="0"><table role="table"><thead role="rowgroup"><tr role="row">'+
+   headers.map(h=>'<th scope="col" role="columnheader">'+esc(h)+'</th>').join("")+'</tr></thead><tbody role="rowgroup">'+
+   rows.map(row=>'<tr role="row">'+row.map((cell,i)=>'<td role="cell">'+(responsive?
+     '<span class="mobile-cell-label" aria-hidden="true">'+esc(headers[i])+'</span><div>'+cell+'</div>':cell)+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+}
+const dlist=rows=>'<dl class="detail-list">'+rows.map(([key,val])=>'<div><dt>'+esc(key)+'</dt><dd>'+esc(val)+'</dd></div>').join("")+'</dl>';
+const numeric=v=>'<span class="num">'+esc(v)+'</span>';
+function canEdit(){return access==="editor";}
+
+function flash(message){if(working&&pendingNotice!==null){pendingNotice=message;return;}const toast=document.getElementById("toast");toast.textContent=message;toast.hidden=false;clearTimeout(flash.timer);flash.timer=setTimeout(()=>toast.hidden=true,3200);}
+function barChart(points,goal,label){if(!points.length)return '<div class="empty">Belum ada titik pengukuran.</div>';const max=Math.max(...points.map(x=>x.value),goal??0)*1.2||1;
+return '<div class="chart" role="img" aria-label="'+esc(label+" "+points.map(x=>x.label+" "+x.value).join(", "))+'"><div class="bars">'+points.map((point,i)=>'<div class="bar-slot"><div class="bar '+(i===points.length-1?"last":"")+'" style="--value:'+Math.max(0,point.value/max*100)+'%"><b>'+n(point.value)+'</b></div></div>').join("")+'</div><div class="chart-labels">'+points.map(x=>'<span>'+esc(x.label)+'</span>').join("")+'</div></div>';}
+function history(p){const updates=[...p.updates].reverse();return updates.length?'<div class="pad history">'+updates.map(u=>'<div class="history-item"><div><strong>'+esc(ideaName(p,u.metric))+' · '+updateText(u)+'</strong><small>'+shortDate(u.date,true)+' · '+(u.sourceId?sourceLink(u.sourceId):esc(u.source))+'</small>'+(u.note?'<p>'+esc(u.note)+'</p>':"")+'</div><div>'+statusPill(u.status)+'</div></div>').join("")+'</div>':'<div class="empty">Belum ada update progres.</div>';}
+function pageProjects(){
+ const filters='<div class="filters"><input id="search" type="search" placeholder="Cari proyek" aria-label="Cari proyek"><select id="unit-filter" aria-label="Filter unit"><option value="">Semua unit</option>'+[...new Set(state.projects.map(p=>p.unit))].map(v=>'<option>'+esc(v)+'</option>').join("")+'</select><select id="status-filter" aria-label="Filter status"><option value="">Semua status</option><option>Berjalan</option><option>Draf</option><option>Selesai</option></select></div>';
+ return heading("Proyek","",helpInfo("Alur siklus PDSA","Mulai dari target yang belum tercapai. Telusuri akar masalah di Analisis, beri skor, lalu pilih penyebab prioritas untuk memulai PDSA. Hasil Study tampil kembali di Target yang terhubung."))
+ +card("",'<div id="project-list">'+renderProjectRows(state.projects)+'</div>',filters,"","filter-head");
+}
+function renderProjectRows(projects){
+ const assessments=assessmentEntries();
+ const rows=projects.map(p=>{
+   const t=targetForProject(p), u=latest(p);
+   const related=t?assessments.filter(a=>a.targetId===t.id&&a.project===p.id):[];
+   const origin=t?'<a class="text-link" href="'+targetUrl(t)+'">'+esc(t.title)+'</a><small>'+esc(periodLabel(t.period))+'</small>'+
+      (related.length?'<small><a class="text-link" href="'+targetUrl(t,"analisis")+'">'+related.length+' penyebab terkait</a></small>':"")
+      :pill("Belum tertaut ke target","neutral");
+   return ['<a class="rowlink" href="'+(t?cycleUrl(p):projectUrl(p))+'">'+esc(p.title)+'</a><small>'+esc(p.unit)+' · '+esc(p.owner)+'</small>',
+     origin,esc(cycleLabel(p.archives.length+1))+'<small>'+esc(periodLabel(p.period))+'</small>',
+     stageName(p.stage),statusPill(p.status),u?numeric(updateText(u))+'<small>'+shortDate(u.updatedOn||u.date,true)+'</small>':"—",
+     action("Hapus proyek","delete-project",p.id,"danger")];
+ });
+ return table(["Indikator","Target asal","Siklus","Tahap","Status","Update terakhir","Aksi"],rows,"Tidak ada proyek yang cocok.",true);
+}
+function pagePriority(){return heading("Prioritas","Nilai masalah berdasarkan bukti, lalu tentukan indikator yang akan ditangani.","","Penilaian indikator")
+  +'<div class="notice">Skor usulan · 1 poin per kriteria dengan bukti. Buka setiap indikator untuk melihat seluruh kriteria dan catat hasil penilaian.</div>'
+  +card("Tabel Identifikasi Prioritas",table(["Indikator","Aktual / target","Kriteria dengan bukti","Total poin","Keputusan",""],state.priorities.map(p=>['<strong>'+esc(p.title)+'</strong><small>'+esc(p.unit)+'</small>',numeric((p.actual===null?"—":n(p.actual))+" / "+(p.target===null?"—":n(p.target)))+(p.measureMonth?'<small>'+esc(periodLabel(p.measureMonth))+'</small>':""),esc(criteria.filter(([id])=>p.scores[id]).map(([,label])=>label).join(", ")||"Belum dinilai"),numeric(Object.values(p.scores).filter(Boolean).length),statusPill(p.choice),action("Nilai","priority",p.id,"secondary")])));}
+function fishboneProjectHistory(p){
+ const links=state.roots.filter(r=>isFishbone(r)&&r.project===p.id);
+ return links.length?card("Riwayat Fishbone terkait",'<div class="pad actions">'+links.map(r=>routeButton(r.title,"#akar/"+esc(r.id),"secondary")).join("")+'</div>'):"";
+}
+function pageProject(p){const active=latest(p), roots=assessmentEntries().filter(r=>r.project===p.id);return heading(p.title,p.unit+" · PIC siklus "+p.owner,routeButton("Daftar proyek","#proyek","secondary")+routeButton("Buka siklus aktif",cycleUrl(p)), "Info siklus")
+  +(roots.length?card("Akar atau poin yang ditangani",rootTable(roots)):"")
+  +fishboneProjectHistory(p)
+  +'<div class="metrics">'+metric("Baseline",n(p.baseline),periodLabel(p.baselinePeriod??"2026-11"))+metric("Sasaran siklus",n(cycleGoal(p)),periodLabel(p.period))+metric("Capaian siklus",active?n(active.value):"—",active?shortDate(active.date,true):"Belum ada update")+'</div>'
+    +cycleHistory(p);}
+function cycleHistory(p,selected){
+ const current=latest(p);
+ const rows=[[esc(cycleLabel(p.archives.length+1)),esc(periodLabel(p.period)),
+   numeric((current?n(current.value):"—")+" / "+n(cycleGoal(p))),statusPill(p.status),routeButton("Buka",cycleUrl(p),"secondary")],
+   ...[...p.archives].reverse().map(a=>[esc(cycleLabel(a.number)),esc(periodLabel(a.period)),
+   numeric((a.result==null?"—":n(a.result))+" / "+n(a.goal)),statusPill("Selesai"),
+   routeButton(a.ideas?"Buka":"Ringkasan",cycleUrl(p,a.ideas?"plan":"act",a.number),"secondary")])];
+ return '<details class="card compact-disclosure"'+(selected?" open":"")+'><summary>Riwayat siklus</summary>'+
+   table(["Siklus","Periode","Hasil / target","Status","Aksi"],rows,undefined,true)+'</details>';
+}
+function pageCycle(p,stage,cycleNumber){
+ return heading(stageName(stage)+" · "+p.title,"",routeButton("Daftar proyek","#proyek","secondary")+routeButton("Info siklus",projectUrl(p),"secondary"))
+   +cycleContent(p,stage,cycleNumber)+cycleHistory(p,cycleNumber);
+}
+function cycleContent(project,stage,cycleNumber){
+ const archived=cycleNumber?project.archives.find(item=>item.number===Number(cycleNumber)):null;
+ const currentLink=routeButton("Kembali ke siklus terkini",cycleUrl(project),"secondary");
+ if(cycleNumber&&!archived)return card("Siklus tidak ditemukan",'<div class="pad">'+currentLink+'</div>');
+ if(archived&&!archived.ideas)return card("Ringkasan "+cycleLabel(archived.number),'<div class="pad">'+dlist([
+   ["Periode",periodLabel(archived.period)],["Hasil / target",(archived.result??"—")+" / "+archived.goal],
+   ["Pembelajaran",archived.summary||"—"]
+ ])+'<p class="meta score-detail">Riwayat ini tersimpan sebagai ringkasan.</p></div>',currentLink);
+ const p=archived?{...project,...archived,customIdeas:archived.ideas,status:"Selesai",standardization:null}:project;
+ const u=latest(p), label=stages.find(([key])=>key===stage)[2];
+ const tabs='<nav class="cycle-tabs" aria-label="Tahap PDSA">'+stages.map(([id,name])=>'<a href="'+cycleUrl(project,id,archived?.number)+'" data-stage="'+id+'" '+(stage===id?'aria-current="page"':'')+'>'+name+'</a>').join("")+'</nav>';
+ const headerAction=archived?currentLink:!targetForProject(p)||p.status==="Selesai"?"":stage==="study"?action("Catat hasil Study","new-update",p.id):stage==="do"?action("Catat pelaksanaan","new-do",p.id):stage==="plan"?action("Tambah ide uji","new-idea",p.id):"";
+ const number=archived?.number??(p.archives.length+1);
+ return '<div class="section-toolbar"><div class="meta">'+esc(cycleLabel(number))+' · '+esc(periodLabel(p.period))+' · '+esc(p.owner)+(archived?" · Riwayat":"")+'</div><div class="actions">'+tabs+headerAction+helpInfo("Tahap "+stageName(stage),label)+'</div></div>'
+ +({plan:pagePlan,do:pageDo,study:pageStudy,act:pageAct}[stage])(p,u,!!archived);
+}
+function pagePlan(p){
+ const editable=!!targetForProject(p)&&p.status!=="Selesai";
+ const headers=["Masalah","Ide uji","Deadline","Ukuran keberhasilan","PIC"];
+ if(editable)headers.push("Aksi");
+ const rows=ideas(p).map(i=>{
+   const carry=i.actDecision?'<small>'+esc(i.actDecision.choice+' · '+cycleLabel(i.actDecision.number))+'</small>'+
+     (i.actDecision.note?'<small>'+esc(i.actDecision.note)+'</small>':""):"";
+   const cause=esc(codedName(i.causeCode,i.cause));
+   const linked=i.assessmentId?assessmentById(i.assessmentId):null;
+   const causeCell=linked?'<a class="text-link" href="'+assessmentUrl(linked)+'">'+cause+'</a>':cause;
+   const row=[causeCell,'<strong>'+esc(codedName(i.code,i.title))+'</strong>'+carry,i.deadline?shortDate(i.deadline,true):'<span class="meta">Belum diisi</span>',
+     '<strong>≥'+n(i.target)+'%</strong> '+esc(i.measure),esc(i.pic)];
+   if(editable)row.push(action("Edit","edit-idea",p.id+"|"+i.id,"secondary"));
+   return row;
+ });
+ const context="Baseline "+n(p.baseline)+" ("+periodLabel(p.baselinePeriod??"2026-11")+") · Sasaran siklus "+n(cycleGoal(p))+" ("+periodLabel(p.period)+"). ";
+ return card("Rencana uji",'<div class="plan-table">'+table(headers,rows,"Belum ada ide uji.",true)+'</div>',
+   helpInfo("Panduan SMART",context+"Kode P menandai penyebab dari Analisis, M penyebab yang diisi di Plan, I ide uji, dan S siklus. Tulis tindakan spesifik dengan ukuran, target, PIC, dan tenggat."));
+}
+function pageDo(p){
+ const editable=!!targetForProject(p)&&p.status!=="Selesai";
+ const headers=["Tanggal","Ide / kegiatan","Bukti","Kendala"];
+ if(editable)headers.push("Aksi");
+ const rows=p.activities.map((a,index)=>{
+   const row=[shortDate(a.date,true),'<strong>'+esc(ideaName(p,a.idea))+'</strong><small>'+esc(a.detail)+'</small>',
+     a.sourceId?sourceLink(a.sourceId):esc(a.proof||"—"),esc(a.note||"—")];
+   if(editable)row.push(action("Edit","edit-do",p.id+"|"+index,"secondary"));
+   return row;
+ });
+ return card("Log pelaksanaan",table(headers,rows,"Belum ada kegiatan.",true),
+   helpInfo("Catatan Do","Catat tanggal pelaksanaan, bukti, dan kendala per ide uji."));
+}
+function pageStudy(p,current){
+ const points=sorted(p,"outcome").slice(-6).map(u=>({label:shortDate(u.date),value:u.value}));
+ const goal=cycleGoal(p);
+ const remaining=current?goal-current.value:null;
+ return '<div class="metrics">'+metric("Baseline "+periodLabel(p.baselinePeriod??"2026-11"),n(p.baseline),p.kind)+metric("Aktual kumulatif",current?n(current.value):"—",current?"s.d. "+shortDate(current.date,true):"Belum ada update")+metric("Sasaran siklus",n(goal),remaining===null?periodLabel(p.period):remaining>0?n(remaining)+" menuju sasaran":"Sasaran tercapai")+'</div>'
+ +'<div class="split">'+card("Progres indikator",barChart(points,goal,"Perkembangan aktual kumulatif"),helpInfo("Cara baca progres","Setiap titik memakai angka kumulatif sampai tanggal batas data."),"","stack")+card("Riwayat update",history(p))+'</div>'
+ +card("Ukuran setiap ide",table(["Ide dan ukuran","Prediksi","Aktual terakhir","Status"],ideas(p).map(i=>{const u=latest(p,i.id);return ['<strong>'+esc(ideaName(p,i.id))+'</strong><small>'+esc(i.measure)+'</small>',numeric("≥"+n(i.target)+"%"),u?numeric(updateText(u))+'<small>'+n(u.num)+' / '+n(u.den)+'</small>':"—",u?statusPill(u.status):pill("Belum diukur","neutral")];}),undefined,true));}
+function testedIdeas(p){
+ return ideas(p).filter(i=>latest(p,i.id)||p.activities.some(a=>a.idea===i.id));
+}
+function actReady(p,result){
+ return !!result&&testedIdeas(p).every(i=>p.decisions[i.id]);
+}
+function pageAct(p,u,archived=false){
+ const editable=!archived&&!!targetForProject(p)&&p.status!=="Selesai";
+ const openIdeas=testedIdeas(p);
+ const pending=openIdeas.filter(i=>!p.decisions[i.id]);
+ const goal=cycleGoal(p);
+ const reached=studyReached(u&&{value:u.value,goal});
+ let next="", guidance="";
+ if(editable){
+   if(!u){
+     guidance="Hasil indikator utama belum dicatat.";
+     next=routeButton("Buka Study",cycleUrl(p,"study"));
+   }else if(pending.length){
+     guidance=pending.length+" ide belum diputuskan.";
+     next=action("Catat keputusan","decide",p.id+"|"+pending[0].id);
+   }else{
+     next=reached?action("Bakukan dan Pantau","standardize-cycle",p.id):
+       action("Lanjut ke Siklus "+(p.archives.length+2),"next-cycle",p.id);
+   }
+ }
+ const rows=ideas(p).map(i=>{
+   const item=latest(p,i.id), decision=p.decisions[i.id], run=openIdeas.includes(i);
+   return ['<strong>'+esc(ideaName(p,i.id))+'</strong>',item?numeric(updateText(item))+" vs ≥"+n(i.target)+"%":"—",
+     decision?statusPill(decision.choice)+'<small>'+esc(decision.note)+'</small>':pill(run?"Belum diputuskan":"Belum diuji","neutral"),
+     editable&&run&&(i!==pending[0]||!u)?action(decision?"Edit":"Putuskan","decide",p.id+"|"+i.id,"secondary"):"—"];
+ });
+ const decisions=card("Keputusan per ide",table(["Ide uji","Hasil Study","Keputusan","Aksi"],rows,undefined,true));
+ const status=u?pill(reached?"Sasaran siklus tercapai":"Sasaran siklus belum tercapai",reached?"":"warm"):pill("Belum ada hasil Study","neutral");
+ const result='<div class="pad">'+(u?'<p><strong>'+n(u.value)+' / '+n(goal)+'</strong> · '+shortDate(u.date,true)+'</p>':"")+status+'</div>';
+ if(p.standardization){
+   const m=p.standardization;
+   return decisions+card("Bakukan dan Pantau",result+'<div class="pad">'+dlist([
+     ["Pembakuan",m.standard],["PIC",m.owner],["Jadwal pemantauan",m.frequency],["Kapan ditindaklanjuti",m.trigger||"—"]
+   ])+'</div>');
+ }
+ if(archived)return decisions+card("Tindak lanjut",result+'<div class="pad">'+dlist([
+   ["Keputusan","Lanjut ke "+cycleLabel(p.number+1)],["Pembelajaran",p.summary||"—"]
+ ])+'</div>');
+ return card("Tindak lanjut",result+(guidance?'<p class="pad meta act-guidance">'+esc(guidance)+'</p>':""),next)+decisions;
+}
+function render(){
+ if(!access)return;
+ main.dataset.access=access;
+ const parts=location.hash.slice(1).split("/"), page=parts[0]==="workspace"?"target":parts[0]||"target";
+ const p=project(parts[1]), item=problem(parts[1]), target=targetById(parts[1]), root=rootById(parts[1]), point=page==="poin"?assessmentById(parts[1]):null;
+ const stage=stages.some(([id])=>id===parts[2])?parts[2]:p?.stage;
+ const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["sumber","Sumber Data"]];
+ const selected=["siklus","proyek"].includes(page)?"proyek":
+   ["akar","poin","masalah"].includes(page)?"target":page;
+ document.getElementById("nav").innerHTML=navs.map(([id,label])=>'<a href="#'+id+'" '+(selected===id?'aria-current="page"':'')+'><span class="nav-icon '+id+'" aria-hidden="true"></span>'+label+'</a>').join("");
+ const projectTarget=p&&targetForProject(p);
+ main.innerHTML=page==="target"?(target?pageTarget(target,parts[2],parts[3],parts[4]):pageTargets(Object.hasOwn(targetViews,parts[1])?parts[1]:"active")):
+  page==="akar"?(root?pageTarget(targetById(root.targetId),"analisis",root.id):pageTargets()):
+  page==="poin"&&point?.fishboneId?pageFishPoint(point):
+  page==="sumber"?pageSources():page==="masalah"?(item?pageIssue(item):pageIssues()):page==="prioritas"?pageRootPriority():
+  page==="siklus"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",stage,parts[3]):pageCycle(p,stage,parts[3])):
+  page==="proyek"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",p.stage):pageProject(p)):pageProjects();
+ const title=main.querySelector(".head h1");
+ const header=document.getElementById("crumbs");
+ if(title){
+   const group=title.parentElement;
+   const section=group.parentElement;
+   header.replaceChildren(title);
+   document.title=title.textContent+" · runtut";
+   if(!group.childElementCount)group.remove();
+   if(!section.childElementCount)section.remove();
+ }else header.replaceChildren();
+}
+function field(label,key,attributes=""){return '<label>'+esc(label)+'<input name="'+key+'" '+attributes+'></label>';}
+function inputSelect(label,key,choices,required=true){return '<label>'+esc(label)+'<select name="'+key+'"'+(required?" required":"")+'>'+choices.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join("")+'</select></label>';}
+function area(label,key,initial="",required=false){return '<label>'+esc(label)+'<textarea name="'+key+'" '+(required?"required":"")+'>'+esc(initial)+'</textarea></label>';}
+function showForm(title,fields,onSubmit,buttonLabel="Simpan",buttonTone=""){
+ dialog.classList.remove("fish-point-dialog");
+ dialog.innerHTML='<form><div class="form-head"><h2 id="dialog-title">'+esc(title)+'</h2><button class="icon-btn" type="button" aria-label="Tutup" data-dismiss>×</button></div><div class="form-body">'+fields+'<div class="form-error" role="alert"></div><div class="form-success meta" role="status"></div></div><div class="form-footer"><button type="button" class="btn secondary" data-dismiss>Batal</button><button type="submit" class="btn '+esc(buttonTone)+'">'+esc(buttonLabel)+'</button></div></form>';
+ dialog.querySelectorAll("[data-dismiss]").forEach(b=>b.onclick=()=>dialog.close());
+ dialog.querySelector("form").onsubmit=async e=>{
+   e.preventDefault();
+   const requiredSources=[...dialog.querySelectorAll("[data-source-required]")];
+   if(requiredSources.some(field=>!sourceById(field.value)?.url)){dialog.querySelector(".form-error").textContent="Pilih sumber yang sudah memiliki tautan dari hasil pencarian.";return;}
+   const fields=new FormData(e.target);
+
+   await runChange(()=>onSubmit(fields),{form:true});
+ };
+ if(!dialog.open)dialog.showModal();
+}
+function addProject(fd,assessment){
+ const t=targetById(assessment.targetId);
+ if(!t||t.archived||project(t.project)||rootPriority(assessment)!=="Prioritas")return "Buka tab Analisis untuk melanjutkan.";
+ const p={id:"proyek-"+state.next,title:t.title,unit:t.unit,owner:fd.get("owner").trim(),stage:"plan",status:"Draf",period:fd.get("period"),baseline:t.actual,goal:t.target,bsc:t.target,source:sourceById(fd.get("sourceId"))?.title||"",sourceId:fd.get("sourceId"),kind:"Volume",updates:[],activities:[],decisions:{},archives:[],rootId:assessment.id,baselinePeriod:t.period};
+ if(!p.owner||!p.source)return "Lengkapi PIC dan sumber.";
+ state.next++;
+ state.projects.push(p);
+ assessment.project=p.id;
+ t.project=p.id;
+ location.hash=cycleUrl(p,"plan");
+ flash("Siklus PDSA dimulai");
+}
+function newUpdate(p){
+ if(p.status==="Selesai"){flash("Siklus sudah ditutup");return;}
+ const all=ideas(p);
+ const initialDate=latest(p)?.date??p.period+"-01";
+ showForm("Tambah update Study",
+  inputSelect("Ukuran","metric",[["outcome","Indikator utama · "+p.title],...all.map(i=>[i.id,ideaName(p,i.id)])])
+  +field("Tanggal batas data","date",'type="date" required value="'+initialDate+'"')
+  +'<div id="update-fields"></div>'
+  +sourcePicker("sourceId","",true,"Sumber atau bukti pengukuran")
+  +area("Catatan PIC","note"),
+  fd=>{
+    const metric=fd.get("metric"),date=fd.get("date");
+    if(!date.startsWith(p.period+"-"))return "Tanggal batas data harus berada di bulan siklus.";
+    const sourceId=fd.get("sourceId"),source=sourceById(sourceId)?.title;if(!source)return "Pilih sumber pengukuran.";
+    const fields=metric==="outcome"?{value:Number(fd.get("value"))}:{num:Number(fd.get("num")),den:Number(fd.get("den"))};
+    if(metric!=="outcome"&&fields.num>fields.den)return "Pembilang tidak boleh melebihi penyebut.";
+    const prior=p.updates.find(u=>u.metric===metric&&u.date===date&&u.status!=="Digantikan");
+    if(prior)prior.status="Digantikan";
+    p.updates.push({date,updatedOn:today(),metric,...fields,source,sourceId,note:fd.get("note"),status:"Tercatat"});
+    p.stage="study";p.status="Berjalan";location.hash=cycleUrl(p,"study");flash("Update Study tersimpan");
+ });
+ const select=dialog.querySelector('[name="metric"]');
+ function sync(){dialog.querySelector("#update-fields").innerHTML=select.value==="outcome"?field("Aktual kumulatif","value",'type="number" min="0" step="1" required'):field("Pembilang","num",'type="number" min="0" step="1" required')+field("Penyebut","den",'type="number" min="1" step="1" required');}
+ select.onchange=sync;sync();
+}
+function priorityDetail(item){
+ const linkedIssue=state.problems.find(x=>x.priorityId===item.id);
+ const writable=(!linkedIssue||!["Baru","Verifikasi"].includes(linkedIssue.status));
+ const checks='<div class="hint" style="display:grid;gap:7px">'+criteria.map(([id,label])=>'<label style="display:flex;align-items:center"><input style="width:18px;min-height:18px" type="checkbox" name="score-'+id+'" '+(item.scores[id]?"checked ":"")+(writable?"":" disabled")+'> '+esc(label)+'</label>').join("")+'</div>';
+ if(!writable){showForm(item.title,checks+'<p>'+esc(item.note)+'</p>'+(linkedIssue?'<a class="text-link" href="'+problemUrl(linkedIssue)+'" data-dismiss>Buka detail masalah</a>':""),()=>{},"Tutup");return;}
+ showForm(item.title,checks+area("Bukti dan catatan","note",item.note)+inputSelect("Keputusan","choice",[item.choice,...["Prioritas","Cadangan","Ditinjau"].filter(x=>x!==item.choice)].map(x=>[x,x]))+(item.project?'<a class="text-link" href="#proyek/'+esc(item.project)+'" data-dismiss>Buka siklus terkait</a>':""),
+ fd=>{
+   item.scores=Object.fromEntries(criteria.map(([id])=>[id,fd.has("score-"+id)]));item.note=fd.get("note");item.choice=fd.get("choice");
+   const linked=state.problems.find(x=>x.priorityId===item.id);if(linked)logProblem(linked,"Prioritas dinilai",item.choice+" · "+Object.values(item.scores).filter(Boolean).length+" poin");
+   flash("Penilaian tersimpan");
+ });
+}
+function recordDo(p,entry){
+ if(p.status==="Selesai"){flash("Siklus sudah ditutup");return;}
+ const options=ideas(p).map(i=>[i.id,ideaName(p,i.id)]);
+ if(entry?.idea&&!options.some(([id])=>id===entry.idea))options.push([entry.idea,ideaName(p,entry.idea)]);
+ if(!options.length){flash("Tambahkan ide di Plan terlebih dahulu");return;}
+ showForm(entry?"Edit log pelaksanaan":"Catat kegiatan Do",
+   inputSelect("Ide uji","idea",options)+field("Tanggal pelaksanaan","date",'type="date" required value="'+esc(entry?.date??p.period+"-08")+'"')
+   +area("Kegiatan terlaksana","detail",entry?.detail??"",true)
+   +sourcePicker("sourceId",entry?.sourceId??"",!entry?.proof,"Bukti pelaksanaan")
+   +(entry?.proof?field("Catatan bukti","proof",'value="'+esc(entry.proof)+'"'):"")
+   +area("Kendala","note",entry?.note??""),fd=>{
+     const values=Object.fromEntries(fd);
+     if(!values.date.startsWith(p.period+"-"))return "Gunakan tanggal di periode siklus.";
+     values.detail=values.detail.trim();
+     if(!values.detail)return "Isi kegiatan yang terlaksana.";
+     if(!values.sourceId&&!values.proof?.trim())return "Isi catatan bukti atau pilih sumber pelaksanaan.";
+     if(entry)Object.assign(entry,values);
+     else{
+       p.activities.push(values);
+       if(p.stage==="plan")p.stage="do";
+       p.status="Berjalan";
+     }
+     flash(entry?"Log pelaksanaan diperbarui":"Kegiatan tersimpan");
+   });
+ if(entry?.idea)dialog.querySelector('[name="idea"]').value=entry.idea;
+}
+function ideaForm(p,idea){
+ if(p.status==="Selesai")return;
+ const linked=assessmentEntries().filter(r=>(r.project===p.id&&rootPriority(r)==="Prioritas")||r.id===idea?.assessmentId);
+ const initial=idea?linked.find(r=>r.id===idea.assessmentId):linked.length===1?linked[0]:null;
+ const choices=[["","Isi manual"],...linked.map(r=>[r.id,codedName(r.code,r.title)])];
+ const picker=linked.length?inputSelect("Ambil masalah dari Analisis","assessmentId",choices,false):"";
+ const evidence=(idea?.evidence?'<p class="meta">'+esc(idea.evidence)+'</p>':"")+sourcePicker("sourceId",idea?.sourceId??initial?.sourceId??"",false,"Sumber / bukti");
+ showForm(idea?"Edit ide "+idea.code:"Tambah ide uji",
+   picker+area("Masalah","cause",idea?.cause??initial?.title??"",true)
+   +field("Ide uji","title",'required maxlength="110" value="'+esc(idea?.title)+'" placeholder="Contoh Buat rekap kunjungan harian"')
+   +field("Deadline","deadline",'type="date" required value="'+esc(idea?.deadline)+'"')
+   +field("Ukuran keberhasilan","measure",'required maxlength="110" value="'+esc(idea?.measure)+'" placeholder="Contoh Hari kerja dengan rekap terisi"')
+   +field("Target keberhasilan (%)","target",'type="number" min="1" max="100" step="any" required value="'+esc(idea?.target)+'"')
+   +field("PIC","pic",'required maxlength="80" value="'+esc(idea?.pic??p.owner)+'"')
+   +'<details class="form-extras"><summary>Sumber / bukti</summary>'+evidence+'</details>',fd=>{
+   const data=Object.fromEntries(fd);
+   for(const key of ["cause","title","measure","pic"])data[key]=data[key].trim();
+   if(!data.cause||!data.title||!data.measure||!data.pic)return "Lengkapi masalah, ide uji, ukuran keberhasilan, dan PIC.";
+   const selected=linked.find(r=>r.id===data.assessmentId);
+   const assessmentId=selected?.id??(fd.has("assessmentId")?"":idea?.assessmentId??"");
+   const saved={...idea,...data,assessmentId,id:idea?.id??"ide-"+state.next++,target:Number(data.target),
+     status:selected?"Terverifikasi":idea&&assessmentId===(idea.assessmentId??"")?idea.status:"Perlu verifikasi"};
+   if(assessmentId!==(idea?.assessmentId??"")||data.cause!==idea?.cause)delete saved.causeCode;
+   p.customIdeas=idea?ideas(p).map(item=>item.id===idea.id?saved:item):[...ideas(p),saved];
+   numberProjectIdeas(p);
+   flash(idea?"Perubahan ide uji tersimpan":"Ide uji tersimpan");
+ });
+ const select=dialog.querySelector('[name="assessmentId"]');
+ if(!select)return;
+ select.value=initial?.id??"";
+ select.onchange=()=>{
+   const chosen=linked.find(r=>r.id===select.value);
+   if(!chosen)return;
+   dialog.querySelector('[name="cause"]').value=chosen.title;
+   selectSource(dialog.querySelector('[data-picker="sourceId"]'),chosen.sourceId??"");
+ };
+}
+function recordDecision(p,id){
+ if(p.status==="Selesai")return;
+ const current=p.decisions[id];
+ showForm("Keputusan Act",'<p>'+esc(ideaName(p,id))+'</p>'+inputSelect("Keputusan","choice",[...new Set([current?.choice??"Adopsi","Adopsi","Adaptasi","Hentikan"])].map(x=>[x,x]))+area("Alasan dan tindak lanjut","note",current?.note??"",true),
+ fd=>{p.decisions[id]={choice:fd.get("choice"),note:fd.get("note")};p.stage="act";flash("Keputusan tersimpan");});
+}
+function persistCycleChange(p,changes){
+ const updated={...p,...changes};
+ const next={...state,projects:state.projects.map(item=>item.id===p.id?updated:item)};
+ state=next;
+ return true;
+}
+function standardizeCycle(p){
+ const result=p&&latest(p);
+ if(!p||!targetForProject(p)||!actReady(p,result)||result.value<cycleGoal(p)||p.standardization)return;
+ const adopted=ideas(p).filter(i=>p.decisions[i.id]?.choice==="Adopsi");
+ const context=adopted.length?'<div class="hint"><strong>Ide yang diadopsi</strong><ul>'+
+   adopted.map(i=>'<li>'+esc(ideaName(p,i.id))+'</li>').join("")+'</ul></div>':"";
+ showForm("Bakukan dan Pantau",context+area("Pembakuan yang dilakukan","standard","",true)+
+   field("PIC pemantauan","owner",'required maxlength="90" value="'+esc(p.owner)+'"')+
+   field("Jadwal pemantauan","frequency",'required maxlength="90" value="Bulanan"')+
+   area("Kapan tindak lanjut diperlukan","trigger"),fd=>{
+   const standardization=Object.fromEntries(["standard","owner","frequency","trigger"].map(key=>[key,fd.get(key).trim()]));
+   if(!standardization.standard||!standardization.owner||!standardization.frequency)return "Isi pembakuan, PIC, dan jadwal pemantauan.";
+   if(!persistCycleChange(p,{standardization,summary:standardization.standard,stage:"act",status:"Selesai",goal:cycleGoal(p)}))return "Perubahan belum tersimpan. Coba lagi.";
+   flash("Pembakuan dan pemantauan tersimpan");
+ },"Bakukan dan Pantau");
+}
+function nextCycle(p){
+ const result=p&&latest(p);
+ const t=p&&targetForProject(p);
+ if(!t||!actReady(p,result)||result.value>=cycleGoal(p)||p.standardization)return;
+ const d=new Date(p.period+"-01T00:00:00Z");
+ d.setUTCMonth(d.getUTCMonth()+1);
+ const month=d.toISOString().slice(0,7);
+ const number=p.archives.length+1;
+ showForm("Lanjut ke Siklus "+(number+1),
+   field("Bulan siklus","period",'required type="month" min="'+month+'" value="'+month+'"')+
+   cycleGoalSummary(t)+
+   area("Pembelajaran untuk siklus berikutnya","summary",p.summary??"",true),fd=>{
+   const period=fd.get("period"), summary=fd.get("summary").trim();
+   if(!isMonthlyPeriod(period)||period<month)return "Pilih bulan setelah periode siklus ini.";
+   if(!summary)return "Isi pembelajaran untuk siklus berikutnya.";
+   const previousIdeas=ideas(p);
+   const carry=previousIdeas.filter(i=>p.decisions[i.id]?.choice!=="Hentikan").map(i=>({
+     ...clone(i),deadline:"",actDecision:{number,choice:p.decisions[i.id]?.choice??"Belum diuji",note:p.decisions[i.id]?.note??""}
+   }));
+   const archive={
+     number,period:p.period,goal:cycleGoal(p),baseline:p.baseline,baselinePeriod:p.baselinePeriod??"2026-11",
+     result:result.value,resultDate:result.date,resultUpdatedOn:result.updatedOn,summary,
+     ideas:clone(previousIdeas),activities:clone(p.activities),updates:clone(p.updates),decisions:clone(p.decisions)
+   };
+   const changes={
+     archives:[...p.archives,archive],customIdeas:carry,period,goal:t.target,baseline:result.value,baselinePeriod:p.period,
+     updates:[],activities:[],decisions:{},summary:"",stage:"plan",status:"Draf"
+   };
+   if(!persistCycleChange(p,changes))return "Siklus berikutnya belum tersimpan. Coba lagi.";
+   location.hash=cycleUrl(p,"plan");
+   flash("Plan Siklus "+(number+1)+" siap diisi");
+ },"Buka Plan Siklus "+(number+1));
+}
+const commands={
+ "new-target":()=>targetForm(),
+ "edit-target":id=>targetForm(targetById(id)),
+ "target-attachment":id=>targetAttachment(targetById(id)),
+ "edit-target-record":id=>targetForm(targetById(id),true),
+ "archive-target":id=>changeTargetArchive(targetById(id),true),
+ "restore-target":id=>changeTargetArchive(targetById(id),false),
+ "delete-target":id=>deleteTarget(targetById(id)),
+ "delete-project":id=>deleteProject(project(id)),
+ "new-root":id=>rootForm(targetById(id)),
+ "edit-root":id=>{const r=rootById(id);rootForm(targetById(r.targetId),r);},
+ "open-fish-points":id=>{const r=rootById(id);fishPointForm(r,r.points[0]);},
+ "edit-fish-point":id=>{const point=assessmentById(id);fishPointForm(rootById(point.fishboneId),point);},
+ "score-root":id=>{const p=assessmentById(id);if(p.fishboneId)fishPointForm(rootById(p.fishboneId),p);else scoreRoot(p);},
+ "root-project":id=>projectFromRoot(assessmentById(id)),
+ "start-pdsa":id=>startProject(targetById(id)),
+ "new-source":()=>editSource(),
+ "edit-source":id=>editSource(sourceById(id)),
+ "new-problem":captureProblem,
+ "assign-problem":id=>assignProblem(problem(id)),
+ "note-problem":id=>noteProblem(problem(id)),
+ "rate-problem":id=>rateProblem(problem(id)),
+ "close-problem":id=>closeProblem(problem(id)),
+ "priority":id=>{const x=state.priorities.find(item=>item.id===id);if(x)priorityDetail(x);},
+ "new-update":id=>newUpdate(project(id)),
+ "new-do":id=>recordDo(project(id)),
+ "edit-do":id=>{
+   const [projectId,index]=id.split("|");
+   const p=project(projectId), entry=p?.activities[Number(index)];
+   if(entry)recordDo(p,entry);
+ },
+ "new-idea":id=>ideaForm(project(id)),
+ "edit-idea":id=>{const [p,i]=id.split("|");const cycle=project(p);const idea=cycle&&ideas(cycle).find(item=>item.id===i);if(idea)ideaForm(cycle,idea);},
+ "decide":id=>{const [p,i]=id.split("|");recordDecision(project(p),i);},
+ "standardize-cycle":id=>standardizeCycle(project(id)),
+ "next-cycle":id=>nextCycle(project(id))
+};
+dialog.addEventListener("input",event=>{if(event.target.matches("[data-source-search]"))fillSourceOptions(event.target);});
+dialog.addEventListener("focusin",event=>{if(event.target.matches("[data-source-search]"))fillSourceOptions(event.target);});
+dialog.addEventListener("click",event=>{const choice=event.target.closest("[data-source-choice]"),clear=event.target.closest("[data-source-clear]");if(choice)selectSource(choice.closest(".source-picker"),choice.dataset.sourceChoice);if(clear)selectSource(clear.closest(".source-picker"),"");});
+function applyFilters(){
+ const list=document.getElementById("project-list");if(!list)return;
+ const term=document.getElementById("search").value.toLowerCase().trim();
+ const unit=document.getElementById("unit-filter").value,status=document.getElementById("status-filter").value;
+ list.innerHTML=renderProjectRows(state.projects.filter(p=>(p.title+" "+p.owner).toLowerCase().includes(term)&&(!unit||p.unit===unit)&&(!status||p.status===status)));
+}
+main.addEventListener("click",event=>{const trigger=event.target.closest("button[data-cmd]");
+ if(trigger){
+   const command=trigger.dataset.cmd;
+   if(canEdit()||["target-attachment","edit-fish-point","open-fish-points"].includes(command)){
+     void runChange(()=>commands[command]?.(trigger.dataset.id));
+   }
+ }
+ const stage=event.target.closest("button[data-stage]");if(stage){main.querySelectorAll("button[data-stage]").forEach(button=>button.setAttribute("aria-pressed",String(button===stage)));applyProblemFilters();}});
+main.addEventListener("input",event=>{if(event.target.id==="search")applyFilters();if(event.target.id==="problem-search")applyProblemFilters();if(event.target.id==="source-filter"){const term=event.target.value.trim().toLowerCase();document.getElementById("source-register").innerHTML=sourceRows(state.sources.filter(x=>x.title.toLowerCase().includes(term)));}});
+main.addEventListener("change",event=>{if(event.target.id==="target-period-filter"){targetPeriodFilters.set(event.target.dataset.view,event.target.value);render();document.getElementById("target-period-filter")?.focus();}if(["unit-filter","status-filter"].includes(event.target.id))applyFilters();if(["problem-unit","problem-category","problem-owner"].includes(event.target.id))applyProblemFilters();});
+document.addEventListener("click",event=>{
+ const clicked=event.target.closest("[data-help]");
+ for(const button of document.querySelectorAll("[data-help][aria-expanded=true]"))if(button!==clicked)button.setAttribute("aria-expanded","false");
+ if(clicked)clicked.setAttribute("aria-expanded",String(clicked.getAttribute("aria-expanded")!=="true"));
+});
+document.addEventListener("keydown",event=>{
+ if(event.key==="Escape")for(const button of document.querySelectorAll("[data-help][aria-expanded=true]"))button.setAttribute("aria-expanded","false");
+});
+window.addEventListener("hashchange",()=>{if(!working)render();window.scrollTo(0,0);});
+void openWorkspace();

@@ -1,0 +1,215 @@
+import { authNeon, neonConfig, neonSessionCookie, validNeonSession } from "../lib/neon.mjs";
+
+const supabaseCookie = "__Host-runtut";
+const neonCookie = "__Host-runtut-neon";
+const maxPayloadBytes = 750_000;
+const collections = ["targets", "roots", "projects", "sources", "problems", "priorities"];
+const responseHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+
+function reply(status, data, cookie) {
+  const headers = new Headers(responseHeaders);
+  if (cookie) headers.append("Set-Cookie", cookie);
+  return Response.json(data, { status, headers });
+}
+
+function provider() {
+  const chosen = process.env.RUNTUT_PROVIDER?.trim().toLowerCase() || "supabase";
+  if (!["supabase", "neon"].includes(chosen)) throw new Error("Unknown Runtut provider");
+  return chosen;
+}
+
+function config(kind, appOrigin) {
+  if (kind === "neon") return { ...neonConfig(process.env), kind, appOrigin, cookieName: neonCookie };
+  const origin = new URL(process.env.SUPABASE_URL ?? "");
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY ?? "";
+  if (origin.protocol !== "https:" || !/^[a-z0-9]+\.supabase\.co$/.test(origin.hostname) ||
+      origin.port || origin.username || origin.password || origin.href !== origin.origin + "/" ||
+      !/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) {
+    throw new Error("invalid configuration");
+  }
+  return { kind, authUrl: origin.origin, dataUrl: origin.origin + "/rest/v1", key, cookieName: supabaseCookie };
+}
+
+function upstream(url, client, { token, headers, ...options } = {}) {
+  return fetch(url, {
+    ...options,
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(12_000),
+    headers: {
+      ...(client.key ? { apikey: client.key } : {}),
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...headers,
+    },
+  });
+}
+
+function cookie(name, token, seconds) {
+  return `${name}=${token}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Strict`;
+}
+
+function readCookie(request, name) {
+  const prefix = name + "=";
+  const pair = (request.headers.get("cookie") ?? "").split(";").map(entry => entry.trim())
+    .find(entry => entry.startsWith(prefix));
+  return pair?.slice(prefix.length) ?? "";
+}
+
+function isJwt(value) {
+  return typeof value === "string" && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value);
+}
+
+async function dataToken(client, credential) {
+  if (client.kind === "supabase") return isJwt(credential) ? { token: credential } : { error: 401 };
+  if (!validNeonSession(credential)) return { error: 401 };
+  const response = await authNeon(client, "/get-session", { session: credential });
+  if ([401, 403].includes(response.status)) return { error: response.status };
+  if (!response.ok) return { error: 503 };
+  const token = response.headers.get("set-auth-jwt");
+  return isJwt(token) ? { token } : { error: 401 };
+}
+
+async function readJson(request) {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return null;
+  const length = Number(request.headers.get("content-length"));
+  if (length > maxPayloadBytes || !request.body) return null;
+  const reader = request.body.getReader();
+  let bytes = 0;
+  let input = "";
+  const decoder = new TextDecoder();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxPayloadBytes) {
+        await reader.cancel();
+        return null;
+      }
+      input += decoder.decode(value, { stream: true });
+    }
+    const data = JSON.parse(input + decoder.decode());
+    return data && typeof data === "object" && !Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function validState(data) {
+  return Number.isSafeInteger(data?.next) && data.next > 0 &&
+    collections.every(key => Array.isArray(data[key]) && data[key].every(item =>
+      item && typeof item.id === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(item.id)));
+}
+
+async function getRole(client, token) {
+  const result = await upstream(client.dataUrl + "/runtut_members?select=role&limit=1", client, { token });
+  if ([401, 403].includes(result.status)) return { error: result.status };
+  if (!result.ok) return { error: 503 };
+  const rows = await result.json();
+  return ["viewer", "editor"].includes(rows[0]?.role) ? { role: rows[0].role } : { error: 403 };
+}
+
+function authRequest(client, operation, email, code) {
+  if (client.kind === "neon") {
+    return operation === "send"
+      ? authNeon(client, "/email-otp/send-verification-otp", { body: { email, type: "sign-in" } })
+      : authNeon(client, "/sign-in/email-otp", { body: { email, otp: code } });
+  }
+  const [path, body] = operation === "send" ? ["/otp", { email, create_user: false }] :
+    ["/verify", { email, token: code, type: "email" }];
+  return upstream(client.authUrl + "/auth/v1" + path, client, { method: "POST", body: JSON.stringify(body) });
+}
+
+async function loginSession(client, response) {
+  if (client.kind === "neon") {
+    const credential = neonSessionCookie(response.headers);
+    if (!credential) return { error: 503 };
+    return { ...(await dataToken(client, credential)), credential, expires: 3600 };
+  }
+  const session = await response.json();
+  const token = session.access_token;
+  const expires = Math.min(3600, Number(session.expires_in));
+  if (!isJwt(token) || !Number.isInteger(expires) || expires <= 0) return { error: 503 };
+  return { credential: token, token, expires };
+}
+
+async function login(client, input) {
+  const email = typeof input.email === "string" ? input.email.trim() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply(400, { error: "Masukkan email yang valid." });
+  if (input.action === "send-code") {
+    const response = await authRequest(client, "send", email);
+    if (response.status === 429) return reply(429, { error: "Tunggu sebentar sebelum meminta kode lagi." });
+    if (client.kind === "neon" && [403, 404].includes(response.status)) {
+      return reply(503, { error: "Login Neon belum siap. Periksa domain tepercaya dan pengaturan Email OTP." });
+    }
+    if (response.status >= 500) return reply(503, { error: "Pengiriman kode sedang terganggu." });
+    return reply(200, { ok: true });
+  }
+  if (input.action !== "verify-code" || typeof input.code !== "string" || !/^\d{6}$/.test(input.code)) {
+    return reply(400, { error: "Masukkan kode enam angka dari email." });
+  }
+  const response = await authRequest(client, "verify", email, input.code);
+  if (response.status === 429) return reply(429, { error: "Terlalu banyak percobaan. Tunggu sebentar." });
+  if (response.status >= 500) return reply(503, { error: "Login sedang terganggu." });
+  if (!response.ok) return reply(401, { error: "Kode salah atau sudah kedaluwarsa." });
+  const session = await loginSession(client, response);
+  if (session.error) return reply(session.error, { error: "Sesi tidak dapat dibuka." });
+  const membership = await getRole(client, session.token);
+  if (membership.error === 403 && client.kind === "neon") {
+    return reply(403, { error: "Email sudah terverifikasi. Minta pengelola memberi akses Runtut, lalu masuk lagi." });
+  }
+  if (membership.error) return reply(membership.error, { error: "Akun belum mendapat akses ruang kerja." });
+  return reply(200, { ok: true }, cookie(client.cookieName, session.credential, session.expires));
+}
+
+export default async function handler(request) {
+  try {
+    const method = request.method;
+    const origin = new URL(request.url).origin;
+    if (!["GET", "POST", "PUT", "DELETE"].includes(method)) return reply(405, { error: "Metode tidak tersedia." });
+    if (method !== "GET" && request.headers.get("origin") !== origin) return reply(403, { error: "Permintaan ditolak." });
+    const kind = provider();
+    const name = kind === "neon" ? neonCookie : supabaseCookie;
+    const credential = readCookie(request, name);
+    if (method === "DELETE") {
+      if (kind === "neon" && validNeonSession(credential)) {
+        try { await authNeon(config(kind, origin), "/sign-out", { session: credential, method: "POST" }); }
+        catch { /* The local session cookie is still cleared. */ }
+      }
+      return reply(200, { ok: true }, cookie(name, "", 0));
+    }
+    const client = config(kind, origin);
+    if (method === "POST") {
+      const input = await readJson(request);
+      return input ? await login(client, input) : reply(400, { error: "Permintaan tidak valid." });
+    }
+
+    const { token, error } = await dataToken(client, credential);
+    if (error) return reply(error, { error: error === 401 ? "Masuk untuk membuka ruang kerja." : "Akses ruang kerja tidak tersedia." });
+    const membership = await getRole(client, token);
+    if (membership.error) return reply(membership.error, { error: "Akses ruang kerja tidak tersedia." });
+    let path = client.dataUrl + "/runtut_workspace?id=eq.1&select=state,revision";
+    let options = { token };
+    if (method === "PUT") {
+      if (membership.role !== "editor") return reply(403, { error: "Akun ini hanya bisa melihat data." });
+      const input = await readJson(request);
+      if (!input || !validState(input.data) || !Number.isSafeInteger(input.revision) || input.revision < 0) {
+        return reply(400, { error: "Data tidak valid atau melebihi batas ukuran ruang kerja." });
+      }
+      path += "&revision=eq." + input.revision;
+      options = { token, method: "PATCH", body: JSON.stringify({ state: input.data }), headers: { Prefer: "return=representation" } };
+    }
+    const result = await upstream(path, client, options);
+    if (result.status === 401 || result.status === 403) return reply(result.status, { error: "Akses ruang kerja tidak tersedia." });
+    if (!result.ok) return reply(503, { error: "Data belum dapat diproses. Coba lagi." });
+    const rows = await result.json();
+    if (!rows.length && method === "PUT") return reply(409, { error: "Data sudah berubah. Muat ulang sebelum menyimpan." });
+    if (!rows.length) return reply(503, { error: "Ruang kerja belum disiapkan." });
+    return reply(200, { data: rows[0].state, revision: rows[0].revision, role: membership.role });
+  } catch {
+    return reply(503, { error: "Ruang kerja belum siap atau koneksi sedang terganggu." });
+  }
+}

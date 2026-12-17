@@ -1,0 +1,58 @@
+# Pasang Runtut dengan Neon
+
+Panduan ini menggunakan dashboard Neon, GitHub, dan Netlify. Pakai proyek Neon baru khusus untuk satu ruang kerja. Untuk Data API, pilih Postgres 18 atau versi yang masih didukung di Neon Console.
+
+## 1. Siapkan Neon
+
+1. Di Neon Console, buka proyek dan pilih branch yang akan dipakai tim.
+2. Buka **Postgres database → Data API**, aktifkan **Data API** dan pilih **Use Neon Auth**. Salin **Data API URL** yang berakhir dengan `/rest/v1`.
+3. Buka **SQL Editor** pada branch dan database yang sama. Salin seluruh isi [setup.sql](setup.sql), lalu klik **Run**. Setelah selesai, kembali ke **Data API** dan klik **Refresh schema cache**.
+4. Di **Auth**, salin **Auth URL** yang berakhir dengan `/auth`. Aktifkan masuk dan pendaftaran dengan email agar PIC baru dapat membuat akun lewat kode. Pastikan Email OTP tersedia. Untuk pemakaian tim, siapkan pengirim email di pengaturan Auth agar kode dikirim dari alamat yang dikelola tim.
+
+Gunakan [panduan Data API Neon](https://neon.com/docs/data-api/get-started) dan [panduan Email OTP](https://neon.com/docs/auth/guides/plugins/email-otp) jika letak menu berbeda.
+
+## 2. Hubungkan ke Netlify
+
+1. Unggah isi paket ke repo Git. Di Netlify, pilih **Add new project → Import an existing project** dan pilih repo itu. `netlify.toml` sudah mengatur folder web dan fungsi server.
+2. Di **Environment variables**, isi tiga nilai dengan cakupan **Functions**, atau semua cakupan jika pilihan cakupan tidak tersedia.
+
+   | Nama | Nilai |
+   | --- | --- |
+   | `RUNTUT_PROVIDER` | `neon` |
+   | `NEON_AUTH_URL` | Auth URL dari langkah 1. Contoh bentuknya `https://ep-contoh.neonauth.<wilayah>.aws.neon.tech/neondb/auth`. |
+   | `NEON_DATA_API_URL` | Data API URL dari langkah 1. Contoh bentuknya `https://ep-contoh.apirest.<wilayah>.aws.neon.tech/neondb/rest/v1`. |
+
+3. Deploy ulang setelah menambah variabel. Salin URL HTTPS aplikasi, misalnya `https://runtut-tim.netlify.app`.
+4. Di Neon **Auth → Configuration → Domains**, tambahkan URL tadi sebagai domain tepercaya. Sertakan `https://` dan hilangkan garis miring terakhir.
+
+Kedua URL Neon harus berasal dari branch dan database yang sama. Gunakan URL HTTPS dari dashboard. Paket tidak membutuhkan password Postgres, connection string, atau API key Neon.
+
+## 3. Beri akses kepada PIC
+
+1. Minta PIC membuka URL Runtut, memasukkan email, lalu mengisi kode dari kotak masuk. Pada login pertama, Neon membuat akun yang sudah terverifikasi. Runtut akan meminta PIC menghubungi pengelola untuk mendapatkan akses.
+2. Di Neon **Auth → Users**, cari akun berdasarkan email dan salin **User ID**. Di **Postgres database → Tables → public.runtut_members**, tambah baris dengan `user_id` tersebut. Isi `role` dengan `editor` untuk **Editor** atau `viewer` untuk **Hanya lihat**.
+3. Minta PIC masuk lagi. Untuk mengubah izin, edit kolom `role`. Untuk mencabut akses, hapus baris PIC dari `runtut_members`.
+
+Jika User ID sulit ditemukan di dashboard, cari dari **SQL Editor**. Ganti alamat contoh dengan email PIC.
+
+```sql
+select id, email
+from neon_auth."user"
+where lower(email) = lower('pic@contoh.org');
+```
+
+Akun Neon Auth yang belum terdaftar di `runtut_members` tidak bisa membuka data. Semua anggota yang diberi akses dapat membaca satu ruang kerja yang sama. Editor juga dapat mengubah data.
+
+## 4. Uji sebelum memasukkan data kerja
+
+| Akun atau kondisi | Hasil yang diharapkan |
+| --- | --- |
+| Editor | Bisa membuat target contoh dan melihatnya lagi setelah memuat ulang. |
+| Hanya lihat | Bisa membaca target contoh. Perubahan ditolak. |
+| Email terverifikasi yang belum diberi peran | Akses ditolak dan data ruang kerja tidak muncul. |
+| Peran dihapus saat PIC masih login | Permintaan berikutnya ditolak. |
+| Dua Editor membuka revisi yang sama | Simpan pertama berhasil. Simpan kedua ditolak dan Runtut memuat data terbaru. |
+
+Periksa juga dua tabel Runtut pada halaman **Data API**. Row Level Security harus aktif pada keduanya. Uji Netlify, pengiriman email, dan akses database memerlukan proyek Neon yang telah dikonfigurasi.
+
+**Jika kode tidak masuk**, periksa **Auth → Domains**, status Email OTP, dan penyedia email. **Jika ruang kerja belum siap**, periksa kedua URL, jalankan `setup.sql` pada database yang benar, lalu refresh schema cache.

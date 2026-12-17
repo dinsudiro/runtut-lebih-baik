@@ -1,0 +1,8 @@
+.workspace-session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
+.workspace-session[hidden], .login-card [hidden] { display: none; }
+.workspace-session > span { flex: 1 1 auto; font-size: .88rem; }
+.workspace-session .btn { min-height: 36px; }
+.login-card { max-width: 480px; margin: 6vh auto; padding: 24px; }
+.login-card p { margin-block: 10px; }
+.login-card form { display: grid; gap: 12px; margin-top: 16px; }
+#main[data-access="viewer"] button[data-cmd]:not([data-cmd="target-attachment"]):not([data-cmd="edit-fish-point"]):not([data-cmd="open-fish-points"]) { display: none; }

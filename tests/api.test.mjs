@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import api from "../netlify/functions/runtut.mjs";
+
+const origin = "https://runtut-test.example";
+const jwt = "test.header.signature";
+const blank = { next: 1, targets: [], projects: [], sources: [], roots: [], problems: [], priorities: [] };
+process.env.SUPABASE_URL = "https://example.supabase.co";
+process.env.SUPABASE_PUBLISHABLE_KEY = "sb_publishable_only_for_test";
+
+function request(method, { token = jwt, body, requestOrigin = origin } = {}) {
+  return new Request(origin + "/api/runtut", {
+    method,
+    headers: {
+      ...(token ? { Cookie: "__Host-runtut=" + token } : {}),
+      ...(method !== "GET" ? { Origin: requestOrigin } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+async function withUpstream(mock, task) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = mock;
+  try { await task(); } finally { globalThis.fetch = originalFetch; }
+}
+
+test("unauthenticated, cross-origin and forbidden methods never forward", async () => {
+  await withUpstream(() => { throw Error("unexpected call"); }, async () => {
+    assert.equal((await api(request("GET", { token: "" }))).status, 401);
+    assert.equal((await api(request("PUT", { requestOrigin: "https://other.example", body: {} }))).status, 403);
+    assert.equal((await api(request("OPTIONS"))).status, 405);
+  });
+});
+
+test("reader can read but cannot write; non-member cannot read", async () => {
+  let role = "viewer";
+  await withUpstream((url, options) => {
+    assert.equal(options.headers.Authorization, "Bearer " + jwt);
+    if (url.includes("runtut_members")) return Response.json(role ? [{ role }] : []);
+    assert.equal(options.method, undefined);
+    return Response.json([{ state: blank, revision: 1 }]);
+  }, async () => {
+    assert.equal((await api(request("GET"))).status, 200);
+    assert.equal((await api(request("PUT", { body: { data: blank, revision: 1 } }))).status, 403);
+    role = null;
+    assert.equal((await api(request("GET"))).status, 403);
+  });
+});
+
+test("compare-and-swap applies one editor update then rejects a stale revision", async () => {
+  let revision = 0;
+  await withUpstream((url, options) => {
+    if (url.includes("runtut_members")) return Response.json([{ role: "editor" }]);
+    const guard = new URL(url).searchParams.get("revision");
+    assert.equal(options.method, "PATCH");
+    assert.deepEqual(JSON.parse(options.body), { state: blank });
+    if (guard !== "eq." + revision) return Response.json([]);
+    revision++;
+    return Response.json([{ state: blank, revision }]);
+  }, async () => {
+    const inputs = { body: { data: blank, revision: 0 } };
+    const written = await api(request("PUT", inputs));
+    assert.equal(written.status, 200);
+    assert.equal((await written.json()).revision, 1);
+    assert.equal((await api(request("PUT", inputs))).status, 409);
+    assert.equal((await api(request("PUT", { body: { data: {}, revision: 0 } }))).status, 400);
+    assert.equal((await api(request("PUT", { body: { data: { ...blank, padding: "x".repeat(760000) }, revision: 0 } }))).status, 400);
+  });
+});
+
+test("OTP refuses signup, suppresses account enumeration and sets a protected cookie for a member", async () => {
+  let allowed = true;
+  await withUpstream((url, options) => {
+    if (url.endsWith("/otp")) {
+      assert.equal(JSON.parse(options.body).create_user, false);
+      return Response.json({ internal: "unknown account" }, { status: 422 });
+    }
+    if (url.endsWith("/verify")) return Response.json({ access_token: jwt, expires_in: 3600, refresh_token: "do-not-send" });
+    return Response.json(allowed ? [{ role: "editor" }] : []);
+  }, async () => {
+    const email = "synthetic@example.org";
+    const sent = await api(request("POST", { body: { action: "send-code", email } }));
+    assert.deepEqual(await sent.json(), { ok: true });
+    const verify = { body: { action: "verify-code", email, code: "123456" } };
+    const signedIn = await api(request("POST", verify));
+    assert.equal(signedIn.status, 200);
+    const header = signedIn.headers.get("set-cookie");
+    for (const flag of ["Secure", "HttpOnly", "SameSite=Strict", "__Host-runtut"]) assert.ok(header.includes(flag));
+    assert.equal(signedIn.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await signedIn.json(), { ok: true });
+    allowed = false;
+    const refused = await api(request("POST", verify));
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get("set-cookie"), null);
+    assert.match((await api(request("DELETE"))).headers.get("set-cookie"), /Max-Age=0/);
+  });
+});
