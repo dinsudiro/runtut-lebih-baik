@@ -7,7 +7,7 @@ Panduan ini menggunakan dashboard Neon, GitHub, dan Netlify. Pakai proyek Neon b
 1. Di Neon Console, buka proyek dan pilih branch yang akan dipakai tim.
 2. Buka **Postgres database → Data API**, aktifkan **Data API** dan pilih **Use Neon Auth**. Salin **Data API URL** yang berakhir dengan `/rest/v1`.
 3. Buka **SQL Editor** pada branch dan database yang sama. Salin seluruh isi [setup.sql](setup.sql), lalu klik **Run**. Setelah selesai, kembali ke **Data API** dan klik **Refresh schema cache**.
-4. Di **Auth**, salin **Auth URL** yang berakhir dengan `/auth`. Aktifkan masuk dan pendaftaran dengan email agar PIC baru dapat membuat akun lewat kode. Pastikan Email OTP tersedia. Untuk pemakaian tim, siapkan pengirim email di pengaturan Auth agar kode dikirim dari alamat yang dikelola tim.
+4. Di **Auth**, salin **Auth URL** yang berakhir dengan `/auth`. Aktifkan masuk dengan email dan pastikan Email OTP tersedia untuk pengaturan atau pemulihan password. Untuk pemakaian tim, siapkan pengirim email di pengaturan Auth.
 
 Gunakan [panduan Data API Neon](https://neon.com/docs/data-api/get-started) dan [panduan Email OTP](https://neon.com/docs/auth/guides/plugins/email-otp) jika letak menu berbeda.
 
@@ -29,9 +29,9 @@ Kedua URL Neon harus berasal dari branch dan database yang sama. Gunakan URL HTT
 
 ## 3. Beri akses kepada PIC
 
-1. Minta PIC membuka URL Runtut, memasukkan email, lalu mengisi kode dari kotak masuk. Pada login pertama, Neon membuat akun yang sudah terverifikasi. Runtut akan meminta PIC menghubungi pengelola untuk mendapatkan akses.
+1. Buat akun PIC dari dashboard Neon **Auth → Users**, atau gunakan akun Neon Auth PIC yang sudah ada.
 2. Di Neon **Auth → Users**, cari akun berdasarkan email dan salin **User ID**. Di **Postgres database → Tables → public.runtut_members**, tambah baris dengan `user_id` tersebut. Isi `role` dengan `editor` untuk **Editor** atau `viewer` untuk **Hanya lihat**.
-3. Minta PIC masuk lagi. Untuk mengubah izin, edit kolom `role`. Untuk mencabut akses, hapus baris PIC dari `runtut_members`.
+3. Minta PIC membuka Runtut dan memilih **Buat atau lupa password?** untuk mengatur password pertama lewat kode pemulihan email. Setelah itu PIC masuk dengan email dan password. Untuk mengubah izin, edit kolom `role`. Untuk mencabut akses, hapus baris PIC dari `runtut_members`.
 
 Jika User ID sulit ditemukan di dashboard, cari dari **SQL Editor**. Ganti alamat contoh dengan email PIC.
 

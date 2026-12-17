@@ -139,6 +139,36 @@ async function loginSession(client, response) {
 async function login(client, input) {
   const email = typeof input.email === "string" ? input.email.trim() : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply(400, { error: "Masukkan email yang valid." });
+  if (client.kind === "neon") {
+    if (input.action === "send-reset-code") {
+      let result = await authNeon(client, "/email-otp/request-password-reset", { body: { email } });
+      if (result.status === 404) result = await authNeon(client, "/forget-password/email-otp", { body: { email } });
+      if (result.status === 429) return reply(429, { error: "Tunggu sebentar sebelum meminta kode lagi." });
+      if (!result.ok && result.status !== 400) return reply(503, { error: "Pengiriman kode sedang terganggu." });
+      return reply(200, { ok: true });
+    }
+    const password = input.password;
+    if (input.action === "reset-password") {
+      if (typeof password !== "string" || password.length < 8 || password.length > 128 ||
+          typeof input.code !== "string" || !/^\d{6}$/.test(input.code)) {
+        return reply(400, { error: "Masukkan kode enam angka dan password 8–128 karakter." });
+      }
+      const reset = await authNeon(client, "/email-otp/reset-password", { body: { email, otp: input.code, password } });
+      if (reset.status === 429) return reply(429, { error: "Terlalu banyak percobaan. Tunggu sebentar." });
+      if (reset.status >= 500 || [403, 404].includes(reset.status)) return reply(503, { error: "Pemulihan password sedang terganggu." });
+      return reset.ok ? reply(200, { ok: true }) : reply(400, { error: "Kode atau password baru ditolak. Periksa kembali atau minta kode baru." });
+    }
+    if (input.action === "password-login") {
+      if (typeof password !== "string" || !password.length || password.length > 128) {
+        return reply(400, { error: "Masukkan password yang valid." });
+      }
+      const response = await authNeon(client, "/sign-in/email", { body: { email, password, rememberMe: false } });
+      if (response.status === 429) return reply(429, { error: "Terlalu banyak percobaan. Tunggu sebentar." });
+      if (response.status >= 500 || response.status === 404) return reply(503, { error: "Login sedang terganggu." });
+      if (!response.ok) return reply(401, { error: "Email atau password salah." });
+      return await finishLogin(client, response);
+    }
+  }
   if (input.action === "send-code") {
     const response = await authRequest(client, "send", email);
     if (response.status === 429) return reply(429, { error: "Tunggu sebentar sebelum meminta kode lagi." });
@@ -155,6 +185,10 @@ async function login(client, input) {
   if (response.status === 429) return reply(429, { error: "Terlalu banyak percobaan. Tunggu sebentar." });
   if (response.status >= 500) return reply(503, { error: "Login sedang terganggu." });
   if (!response.ok) return reply(401, { error: "Kode salah atau sudah kedaluwarsa." });
+  return await finishLogin(client, response);
+}
+
+async function finishLogin(client, response) {
   const session = await loginSession(client, response);
   if (session.error) return reply(session.error, { error: "Sesi tidak dapat dibuka." });
   const membership = await getRole(client, session.token);
@@ -188,9 +222,13 @@ export default async function handler(request) {
     }
 
     const { token, error } = await dataToken(client, credential);
-    if (error) return reply(error, { error: error === 401 ? "Masuk untuk membuka ruang kerja." : "Akses ruang kerja tidak tersedia." });
+    const loginMethod = kind === "neon" ? "password" : "otp";
+    if (error) return reply(error, {
+      error: error === 401 ? "Masuk untuk membuka ruang kerja." : "Akses ruang kerja tidak tersedia.",
+      loginMethod,
+    });
     const membership = await getRole(client, token);
-    if (membership.error) return reply(membership.error, { error: "Akses ruang kerja tidak tersedia." });
+    if (membership.error) return reply(membership.error, { error: "Akses ruang kerja tidak tersedia.", loginMethod });
     let path = client.dataUrl + "/runtut_workspace?id=eq.1&select=state,revision";
     let options = { token };
     if (method === "PUT") {
@@ -208,7 +246,7 @@ export default async function handler(request) {
     const rows = await result.json();
     if (!rows.length && method === "PUT") return reply(409, { error: "Data sudah berubah. Muat ulang sebelum menyimpan." });
     if (!rows.length) return reply(503, { error: "Ruang kerja belum disiapkan." });
-    return reply(200, { data: rows[0].state, revision: rows[0].revision, role: membership.role });
+    return reply(200, { data: rows[0].state, revision: rows[0].revision, role: membership.role, loginMethod });
   } catch {
     return reply(503, { error: "Ruang kerja belum siap atau koneksi sedang terganggu." });
   }

@@ -10,7 +10,9 @@ async function requestWorkspace(method = "GET", body) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw Object.assign(new Error(payload.error || "Ruang kerja tidak dapat dibuka."), { status: response.status });
+    throw Object.assign(new Error(payload.error || "Ruang kerja tidak dapat dibuka."), {
+      status: response.status, loginMethod: payload.loginMethod,
+    });
   }
   return payload;
 }
@@ -26,7 +28,9 @@ function resetWorkspace() {
   document.title = "Runtut Lebih Baik";
 }
 
-function showLogin(message = "") {
+let loginMethod = "otp";
+
+function renderLogin(title, description, fields) {
   resetWorkspace();
   main.dataset.login = "";
   main.innerHTML = `
@@ -43,9 +47,23 @@ function showLogin(message = "") {
         <p class="login-cover-caption">Ruang kerja PDSA</p>
       </div>
       <div class="login-panel">
-        <h1 id="login-title">Masuk ke Runtut</h1>
-        <p id="login-description">Masukkan email yang terdaftar untuk menerima kode masuk.</p>
-        <form id="workspace-login">
+        <h1 id="login-title">${title}</h1>
+        <p id="login-description">${description}</p>
+        <form id="workspace-login">${fields}
+          <p id="workspace-login-status" role="status" aria-atomic="true"></p>
+        </form>
+      </div>
+    </section>`;
+  return document.getElementById("workspace-login");
+}
+
+function showLogin(message = "", method = loginMethod) {
+  loginMethod = method;
+  if (method === "password") {
+    showPasswordLogin(message);
+    return;
+  }
+  const form = renderLogin("Masuk ke Runtut", "Masukkan email yang terdaftar untuk menerima kode masuk.", `
           <label id="workspace-email-field">Email
             <input type="email" name="email" autocomplete="email" placeholder="nama@domain.com" maxlength="254" required>
           </label>
@@ -56,12 +74,7 @@ function showLogin(message = "") {
             </label>
           </div>
           <button type="submit" class="btn login-submit">Kirim kode</button>
-          <button type="button" class="login-text-button" id="workspace-resend" hidden>Kirim ulang kode</button>
-          <p id="workspace-login-status" role="status" aria-atomic="true"></p>
-        </form>
-      </div>
-    </section>`;
-  const form = document.getElementById("workspace-login");
+          <button type="button" class="login-text-button" id="workspace-resend" hidden>Kirim ulang kode</button>`);
   const info = document.getElementById("workspace-login-status");
   const button = form.querySelector('[type="submit"]');
   const resend = document.getElementById("workspace-resend");
@@ -127,16 +140,76 @@ function showLogin(message = "") {
   };
 }
 
+function showPasswordLogin(message = "", step = "login", email = "") {
+  const login = step === "login";
+  const resetting = step === "reset";
+  const form = renderLogin(
+    login ? "Masuk ke Runtut" : resetting ? "Buat password baru" : "Atur password",
+    login ? "Masuk dengan email yang terdaftar dan password lo."
+      : resetting ? "Masukkan kode enam angka dari email, lalu buat password baru."
+        : "Kami akan mengirim kode untuk mengatur password pertama atau memulihkan akun.",
+    `<label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+     ${resetting ? '<label>Kode dari email <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>' : ""}
+     ${login || resetting ? `<label>${login ? "Password" : "Password baru"}
+       <input type="password" name="password" autocomplete="${login ? "current-password" : "new-password"}" ${resetting ? 'minlength="8" aria-describedby="password-hint"' : ""} maxlength="128" required>
+     </label>${resetting ? '<small id="password-hint">Minimal 8 karakter.</small>' : ""}` : ""}
+     <button type="submit" class="btn login-submit">${login ? "Masuk" : resetting ? "Simpan password" : "Kirim kode pemulihan"}</button>
+     <button type="button" class="login-text-button" id="password-switch">${login ? "Buat atau lupa password?" : "Kembali ke login"}</button>
+     ${resetting ? '<button type="button" class="login-text-button" id="password-resend">Minta kode baru</button>' : ""}`
+  );
+  const info = document.getElementById("workspace-login-status");
+  const button = form.querySelector('[type="submit"]');
+  const controls = Array.from(form.querySelectorAll("button"));
+  const label = button.textContent;
+  form.elements.email.value = email;
+  form.elements.email.readOnly = resetting;
+  info.textContent = message;
+  if (resetting) form.elements.code.focus();
+
+  document.getElementById("password-switch").onclick = () => {
+    showPasswordLogin("", login ? "request" : "login", form.elements.email.value);
+    document.getElementById("workspace-login").elements.email.focus();
+  };
+  const resend = document.getElementById("password-resend");
+  if (resend) resend.onclick = () => showPasswordLogin("", "request", form.elements.email.value);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (button.disabled || !form.reportValidity()) return;
+    const address = form.elements.email.value.trim();
+    controls.forEach(control => { control.disabled = true; });
+    info.textContent = "";
+    button.textContent = "Memproses…";
+    try {
+      await requestWorkspace("POST", {
+        action: login ? "password-login" : resetting ? "reset-password" : "send-reset-code",
+        email: address, password: form.elements.password?.value, code: form.elements.code?.value,
+      });
+      if (login) await openWorkspace();
+      else if (resetting) {
+        showPasswordLogin("Password tersimpan. Masuk dengan password baru.", "login", address);
+        document.getElementById("workspace-login").elements.password.focus();
+      } else showPasswordLogin("Kalau email terdaftar, cek kotak masuk atau folder spam.", "reset", address);
+    } catch (error) {
+      info.dataset.tone = "error";
+      info.textContent = error.status ? error.message : "Koneksi terputus. Coba lagi.";
+    } finally {
+      controls.forEach(control => { control.disabled = false; });
+      button.textContent = label;
+    }
+  };
+}
+
 async function openWorkspace() {
   try {
     const payload = await requestWorkspace();
     applyWorkspace(payload);
+    loginMethod = payload.loginMethod ?? loginMethod;
     delete main.dataset.login;
     document.getElementById("access-label").textContent = canEdit() ? "Editor" : "Hanya lihat";
     sessionBar.hidden = false;
     render();
   } catch (error) {
-    showLogin(error.status === 401 ? "" : (error.status ? error.message : "Koneksi terputus. Coba lagi."));
+    showLogin(error.status === 401 ? "" : (error.status ? error.message : "Koneksi terputus. Coba lagi."), error.loginMethod);
   }
 }
 

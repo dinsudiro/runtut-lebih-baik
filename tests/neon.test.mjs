@@ -133,7 +133,7 @@ test("Neon refreshes the access token per request and honors current role, revoc
     assert.equal((await api(request("GET", { cookie: "__Host-runtut=" + jwt }))).status, 401);
     assert.equal((await api(request("PUT", { cookie, origin: "https://elsewhere.example", body: {} }))).status, 403);
     assert.equal(tokenCalls, 0);
-    assert.deepEqual(await (await get()).json(), { data: blank, revision: 0, role: "viewer" });
+    assert.deepEqual(await (await get()).json(), { data: blank, revision: 0, role: "viewer", loginMethod: "password" });
     assert.equal((await put()).status, 403);
     role = "editor";
     assert.equal((await put()).status, 200);
@@ -143,6 +143,49 @@ test("Neon refreshes the access token per request and honors current role, revoc
     activeSession = false;
     assert.equal((await get()).status, 401);
     assert.equal(tokenCalls, 6);
+  });
+});
+
+test("Neon signs in with a password and only uses a code for password recovery", async () => {
+  const email = "pic@example.org";
+  const password = "example-password";
+  const code = "123456";
+  let member = false;
+  await withNeon((url, options) => {
+    if (url === auth + "/email-otp/request-password-reset") {
+      assert.deepEqual(JSON.parse(options.body), { email });
+      return Response.json({ success: true });
+    }
+    if (url === auth + "/email-otp/reset-password") {
+      assert.deepEqual(JSON.parse(options.body), { email, password, otp: code });
+      return Response.json({ success: true });
+    }
+    if (url === auth + "/sign-in/email") {
+      const input = JSON.parse(options.body);
+      assert.deepEqual(input, { email, password: input.password, rememberMe: false });
+      return input.password === password
+        ? Response.json({}, { headers: { "Set-Cookie": upstreamCookie + "=" + session } })
+        : Response.json({}, { status: 401 });
+    }
+    if (url === auth + "/get-session") {
+      return Response.json({}, { headers: { "set-auth-jwt": jwt } });
+    }
+    assert.equal(url, data + "/runtut_members?select=role&limit=1");
+    return Response.json(member ? [{ role: "editor" }] : []);
+  }, async () => {
+    const post = (action, fields = {}) => api(request("POST", { body: { action, email, ...fields } }));
+    assert.equal((await (await api(request("GET"))).json()).loginMethod, "password");
+    assert.equal((await post("send-reset-code")).status, 200);
+    assert.equal((await post("reset-password", { password, code })).headers.get("set-cookie"), null);
+    assert.equal((await post("password-login", { password: "incorrect" })).status, 401);
+    const nonMember = await post("password-login", { password });
+    assert.equal(nonMember.status, 403);
+    assert.equal(nonMember.headers.get("set-cookie"), null);
+    member = true;
+    const loggedIn = await post("password-login", { password });
+    assert.equal(loggedIn.status, 200);
+    assert.match(loggedIn.headers.get("set-cookie"), /HttpOnly; SameSite=Strict$/);
+    assert.deepEqual(await loggedIn.json(), { ok: true });
   });
 });
 
