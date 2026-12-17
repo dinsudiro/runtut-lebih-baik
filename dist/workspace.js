@@ -28,63 +28,110 @@ function resetWorkspace() {
 
 function showLogin(message = "") {
   resetWorkspace();
+  main.dataset.login = "";
   main.innerHTML = `
-    <section class="card login-card">
-      <h1>Masuk ke Runtut</h1>
-      <p>Kode masuk dikirim ke email yang terdaftar.</p>
-      <form id="workspace-login">
-        <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
-        <label id="workspace-code-field" hidden>Kode dari email
-          <input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" disabled>
-        </label>
-        <button type="submit" class="btn">Kirim kode</button>
-        <button type="button" class="btn secondary" id="workspace-resend" hidden>Kirim ulang kode</button>
-        <p id="workspace-login-status" role="status"></p>
-      </form>
+    <section class="login-layout" aria-labelledby="login-title">
+      <div class="login-cover">
+        <div class="login-brand"><span class="brandmark" aria-hidden="true">◫</span>Runtut Lebih Baik</div>
+        <div class="login-art" aria-hidden="true">
+          <div class="login-art-grid">
+            <span></span><span></span><span></span>
+          </div>
+          <div class="login-art-orbit"></div>
+          <div class="login-art-tile"></div>
+        </div>
+        <p class="login-cover-caption">Ruang kerja PDSA</p>
+      </div>
+      <div class="login-panel">
+        <h1 id="login-title">Masuk ke Runtut</h1>
+        <p id="login-description">Masukkan email yang terdaftar untuk menerima kode masuk.</p>
+        <form id="workspace-login">
+          <label id="workspace-email-field">Email
+            <input type="email" name="email" autocomplete="email" placeholder="nama@domain.com" maxlength="254" required>
+          </label>
+          <div id="workspace-code-field" hidden>
+            <div class="login-recipient"><span></span><button type="button" class="login-text-button" id="workspace-edit-email">Ubah email</button></div>
+            <label>Kode dari email
+              <input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" placeholder="6 angka" maxlength="6" disabled>
+            </label>
+          </div>
+          <button type="submit" class="btn login-submit">Kirim kode</button>
+          <button type="button" class="login-text-button" id="workspace-resend" hidden>Kirim ulang kode</button>
+          <p id="workspace-login-status" role="status" aria-atomic="true"></p>
+        </form>
+      </div>
     </section>`;
   const form = document.getElementById("workspace-login");
   const info = document.getElementById("workspace-login-status");
   const button = form.querySelector('[type="submit"]');
   const resend = document.getElementById("workspace-resend");
+  const editEmail = document.getElementById("workspace-edit-email");
+  const emailField = document.getElementById("workspace-email-field");
+  const codeField = document.getElementById("workspace-code-field");
+  const recipient = codeField.querySelector("span");
+  const title = document.getElementById("login-title");
+  const description = document.getElementById("login-description");
+  const emailInput = form.elements.email;
   const code = form.elements.code;
   info.textContent = message;
+  info.dataset.tone = message ? "error" : "";
+
+  function setCodeStep(active) {
+    emailInput.readOnly = active;
+    emailField.hidden = active;
+    codeField.hidden = resend.hidden = !active;
+    code.disabled = !active;
+    code.required = active;
+    code.value = "";
+    recipient.textContent = active ? emailInput.value : "";
+    title.textContent = active ? "Cek email lo" : "Masuk ke Runtut";
+    description.textContent = active
+      ? "Masukkan kode enam angka dari kotak masuk. Cek folder spam bila perlu."
+      : "Masukkan email yang terdaftar untuk menerima kode masuk.";
+    button.textContent = active ? "Masuk" : "Kirim kode";
+  }
 
   async function submit(sendCode) {
-    if (!sendCode && !form.reportValidity()) return;
-    if (!form.elements.email.checkValidity()) {
-      form.elements.email.reportValidity();
-      return;
-    }
-    const email = form.elements.email.value;
-    const login = sendCode || code.disabled;
-    button.disabled = resend.disabled = true;
+    if (button.disabled || (!sendCode && !form.reportValidity())) return;
+    const isFirstStep = code.disabled;
+    const sending = sendCode || isFirstStep;
+    const email = emailInput.value.trim();
+    info.dataset.tone = "";
+    info.textContent = "";
+    button.disabled = resend.disabled = editEmail.disabled = true;
+    button.textContent = sending ? "Mengirim kode…" : "Memeriksa kode…";
     try {
-      await requestWorkspace("POST", { action: login ? "send-code" : "verify-code", email, code: code.value });
-      if (!login) {
+      await requestWorkspace("POST", { action: sending ? "send-code" : "verify-code", email, code: code.value });
+      if (!sending) {
         await openWorkspace();
         return;
       }
-      document.getElementById("workspace-code-field").hidden = false;
-      resend.hidden = false;
-      code.disabled = false;
-      code.required = true;
-      button.textContent = "Masuk";
-      info.textContent = "Kalau email terdaftar, cek kotak masuk untuk kode.";
+      setCodeStep(true);
+      if (sendCode) info.textContent = "Permintaan kode baru dikirim.";
       code.focus();
     } catch (error) {
+      info.dataset.tone = "error";
       info.textContent = error.status ? error.message : "Koneksi terputus. Coba lagi.";
     } finally {
-      button.disabled = resend.disabled = false;
+      button.disabled = resend.disabled = editEmail.disabled = false;
+      button.textContent = code.disabled ? "Kirim kode" : "Masuk";
     }
   }
   form.onsubmit = event => { event.preventDefault(); void submit(false); };
   resend.onclick = () => { void submit(true); };
+  editEmail.onclick = () => {
+    setCodeStep(false);
+    info.textContent = "";
+    emailInput.focus();
+    emailInput.select();
+  };
 }
 
 async function openWorkspace() {
   try {
     const payload = await requestWorkspace();
     applyWorkspace(payload);
+    delete main.dataset.login;
     document.getElementById("access-label").textContent = canEdit() ? "Editor" : "Hanya lihat";
     sessionBar.hidden = false;
     render();
