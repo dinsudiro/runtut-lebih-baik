@@ -247,12 +247,15 @@ function showPasswordLogin(message = "", step = "login", email = "") {
     info.dataset.tone = "";
     button.textContent = "Memproses…";
     try {
-      await requestWorkspace("POST", {
+      const result = await requestWorkspace("POST", {
         action: login ? "password-login" : signingUp ? "sign-up" : resetting ? "reset-password" : "send-reset-code",
         email: address, password: form.elements.password?.value, code: form.elements.code?.value,
       });
       if (login) await openWorkspace();
-      else if (signingUp) showPasswordLogin("Permintaan daftar diproses. Cek email jika diminta verifikasi, lalu hubungi pengelola untuk akses ruang kerja.", "login", address);
+      else if (signingUp) {
+        if (result.verifyEmail) showSignupVerification(address);
+        else showPasswordLogin("Kamu bisa masuk sekarang. Hubungi pengelola untuk akses ruang kerja.", "login", address);
+      }
       else if (resetting) {
         showPasswordLogin("Password tersimpan. Masuk dengan password baru.", "login", address);
         document.getElementById("workspace-login").elements.password.focus();
@@ -265,6 +268,41 @@ function showPasswordLogin(message = "", step = "login", email = "") {
       button.textContent = label;
     }
   };
+}
+
+function showSignupVerification(email) {
+  const form = renderLogin("Verifikasi email", "Masukkan kode enam angka dari email. Kalau belum masuk, cek folder spam.", `
+    <label>Email <input type="email" name="email" readonly></label>
+    <label>Kode dari email <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+    <button type="submit" class="btn login-submit">Verifikasi email</button>
+    <button type="button" class="login-text-button" id="signup-resend">Kirim ulang kode</button>
+    <button type="button" class="login-text-button" id="signup-login">Kembali ke halaman masuk</button>`);
+  const info = document.getElementById("workspace-login-status");
+  const buttons = [...form.querySelectorAll("button")];
+  form.elements.email.value = email;
+  form.elements.code.focus({ preventScroll: true });
+  document.getElementById("signup-login").onclick = () => showPasswordLogin("", "login", email);
+  document.getElementById("signup-resend").onclick = () => submit(true);
+  form.onsubmit = event => { event.preventDefault(); void submit(false); };
+
+  async function submit(resend) {
+    if (buttons[0].disabled || (!resend && !form.reportValidity())) return;
+    buttons.forEach(button => { button.disabled = true; });
+    info.dataset.tone = "";
+    info.textContent = resend ? "Mengirim kode…" : "Memeriksa kode…";
+    try {
+      await requestWorkspace("POST", { action: resend ? "resend-signup-code" : "verify-signup-code", email, code: form.elements.code.value });
+      if (resend) {
+        info.textContent = "Kalau email masih perlu diverifikasi, kode baru akan dikirim.";
+        form.elements.code.focus();
+      } else showPasswordLogin("Email sudah terverifikasi. Hubungi pengelola untuk akses ruang kerja.", "login", email);
+    } catch (error) {
+      info.dataset.tone = "error";
+      info.textContent = error.message;
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
 }
 
 async function openWorkspace() {

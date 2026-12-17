@@ -154,9 +154,13 @@ test("Neon signs in with a password and only uses a code for password recovery",
   await withNeon((url, options) => {
     if (url === auth + "/sign-up/email") {
       assert.deepEqual(JSON.parse(options.body), { email, password, name: "Pengguna Runtut", callbackURL: site + "/" });
-      return Response.json({ token: "provider-only" }, {
+      return Response.json({ token: null }, {
         headers: { "Set-Cookie": upstreamCookie + "=" + session },
       });
+    }
+    if (url === auth + "/email-otp/verify-email") {
+      assert.deepEqual(JSON.parse(options.body), { email, otp: code });
+      return Response.json({ status: true }, { headers: { "Set-Cookie": upstreamCookie + "=" + session } });
     }
     if (url === auth + "/email-otp/request-password-reset") {
       assert.deepEqual(JSON.parse(options.body), { email });
@@ -183,8 +187,11 @@ test("Neon signs in with a password and only uses a code for password recovery",
     assert.equal((await (await api(request("GET"))).json()).loginMethod, "password");
     assert.equal((await post("sign-up", { password: "short" })).status, 400);
     const registration = await post("sign-up", { password });
-    assert.deepEqual(await registration.json(), { ok: true });
+    assert.deepEqual(await registration.json(), { ok: true, verifyEmail: true });
     assert.equal(registration.headers.get("set-cookie"), null);
+    const verification = await post("verify-signup-code", { code });
+    assert.equal(verification.status, 200);
+    assert.equal(verification.headers.get("set-cookie"), null);
     assert.equal((await post("send-reset-code")).status, 200);
     assert.equal((await post("reset-password", { password, code })).headers.get("set-cookie"), null);
     assert.equal((await post("password-login", { password: "incorrect" })).status, 401);

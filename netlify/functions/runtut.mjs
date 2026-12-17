@@ -152,12 +152,25 @@ async function login(client, input) {
       if (response.status >= 500 || [403, 404].includes(response.status)) {
         return reply(503, { error: "Pendaftaran sedang bermasalah. Coba lagi nanti." });
       }
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const result = await response.json().catch(() => ({}));
         const existing = ["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"].includes(result?.code);
         if (!existing) return reply(400, { error: "Email atau password belum bisa dipakai. Periksa lalu coba lagi." });
       }
       // A new account must be approved by the workspace owner before it gets a workspace session.
+      return reply(200, { ok: true, verifyEmail: !result?.token });
+    }
+    if (input.action === "resend-signup-code" || input.action === "verify-signup-code") {
+      const sending = input.action === "resend-signup-code";
+      if (!sending && (typeof input.code !== "string" || !/^\d{6}$/.test(input.code))) {
+        return reply(400, { error: "Masukkan kode enam angka dari email." });
+      }
+      const result = await authNeon(client, sending ? "/email-otp/send-verification-otp" : "/email-otp/verify-email", {
+        body: sending ? { email, type: "email-verification" } : { email, otp: input.code },
+      });
+      if (result.status === 429) return reply(429, { error: "Tunggu sebentar sebelum mencoba lagi." });
+      if (result.status >= 500 || result.status === 404) return reply(503, { error: "Verifikasi email sedang bermasalah. Coba lagi nanti." });
+      if (!result.ok && !sending) return reply(400, { error: "Kode belum cocok atau sudah kedaluwarsa. Periksa kode atau minta yang baru." });
       return reply(200, { ok: true });
     }
     if (input.action === "send-reset-code") {
