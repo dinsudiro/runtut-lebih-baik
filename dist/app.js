@@ -362,7 +362,8 @@ function pageTargets(view="active"){
  });
  const headers=["Indikator","Capaian / target KPI","Hasil Study terakhir","Terakhir dicatat","Tahap"];
  if(view==="archived")headers.push("Aksi");
- return heading(config.title,"",action("Tambah target","new-target"))
+ return heading(config.title,"")
+ +(canEdit()?'<div class="actions target-list-actions">'+action("Tambah target","new-target")+'</div>':"")
  +card("",'<div class="target-progress-table">'+table(headers,rows,"Belum ada target di periode ini.",true)+'</div>',sections+periodFilter,"","filter-head target-filters");
 }
 function targetUrl(t,tab="target",detail=""){

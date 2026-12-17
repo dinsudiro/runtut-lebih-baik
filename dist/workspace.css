@@ -1,6 +1,8 @@
 .landing [hidden] { display: none; }
 .nav-icon.saya::before { inset: 1px 5px 9px; border-radius: 50%; }
 .nav-icon.saya::after { inset: 10px 2px 1px; border-radius: 7px 7px 3px 3px; }
+.target-list-actions { justify-content: flex-end; margin-bottom: 12px; }
+.target-list-actions .btn { min-height: 44px; }
 .account-toolbar, .account-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .account-toolbar { justify-content: space-between; margin-bottom: 16px; }
 .account-toolbar .btn { min-height: 44px; }

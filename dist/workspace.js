@@ -38,7 +38,6 @@ function showLanding() {
         <div class="login-brand"><span class="brandmark" aria-hidden="true">◫</span>Runtut Lebih Baik</div>
         <nav aria-label="Navigasi halaman">
           <a href="#cara-kerja">Cara kerja</a>
-          <button type="button" class="btn secondary" data-auth="login">Masuk</button>
         </nav>
       </header>
       <section class="landing-hero" aria-labelledby="landing-title">
