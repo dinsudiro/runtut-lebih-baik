@@ -56,7 +56,9 @@ revoke all on schema runtut_private from public, anonymous, authenticated;
 create or replace function runtut_private.set_revision()
 returns trigger
 language plpgsql
-security invoker
+-- The Data API role cannot resolve the Neon-managed auth schema inside the trigger.
+-- The owner only resolves the session identity and sets metadata on the row being updated.
+security definer
 set search_path = ''
 as $$
 begin
