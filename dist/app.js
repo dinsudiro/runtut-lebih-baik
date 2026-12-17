@@ -29,8 +29,8 @@ function pageIssues(){
 function pageIssue(item){
  const p=project(item.project), weighted=state.priorities.find(x=>x.id===item.priorityId);
  const canRate=["Siap dinilai","Dalam proyek","Selesai"].includes(item.status);
- const buttons=action("Tetapkan tindak lanjut","assign-problem",item.id)+(item.owner?action("Catat temuan verifikasi","note-problem",item.id,"secondary"):"")+(item.status==="Dalam proyek"&&p?.status==="Selesai"?action("Tutup masalah","close-problem",item.id,"secondary"):"");
- const stats=item.actual===null?'<div class="notice">Angka aktual dan target belum dicatat. Lengkapi bukti saat verifikasi.</div>':'<div class="metrics">'+metric("Aktual",n(item.actual),item.measureMonth?periodLabel(item.measureMonth):"Periode belum dicatat")+metric("Target",item.target===null?"—":n(item.target),item.indicator||"Indikator belum ditautkan")+metric("Selisih terhadap target",item.target===null?"—":n(item.actual-item.target),"Aktual dikurangi target")+'</div>';
+ const buttons=action("Tetapkan tindak lanjut","assign-problem",item.id)+(item.owner?action("Catat hasil pengecekan","note-problem",item.id,"secondary"):"")+(item.status==="Dalam proyek"&&p?.status==="Selesai"?action("Tutup masalah","close-problem",item.id,"secondary"):"");
+ const stats=item.actual===null?'<div class="notice">Angka aktual dan target belum dicatat. Tambahkan angka dan bukti saat meninjau temuan.</div>':'<div class="metrics">'+metric("Capaian",n(item.actual),item.measureMonth?periodLabel(item.measureMonth):"Periode belum dicatat")+metric("Target",item.target===null?"—":n(item.target),item.indicator||"Indikator belum ditautkan")+metric("Selisih terhadap target",item.target===null?"—":n(item.actual-item.target),"Aktual dikurangi target")+'</div>';
  return heading(item.title,[item.unit,item.process,item.category].filter(Boolean).join(" · "),buttons,item.id.toUpperCase()+" · "+item.status)
  +stats+'<div class="split">'
  +card("Temuan dan bukti",'<div class="pad">'+dlist([["Apa yang terjadi",item.description],["Sumber temuan",item.source],["Bukti atau rujukan",item.evidence],["Pelapor",item.reporter],["Catatan verifikasi",item.validation||"Belum ada"]])+'</div>')
@@ -45,7 +45,7 @@ function captureProblem(){
    const values=Object.fromEntries([...fd].map(([k,v])=>[k,String(v).trim()]));
    if(Object.values(values).some(v=>!v))return "Lengkapi semua informasi temuan.";
    const item={...values,evidence:sourceById(values.sourceId)?.title??"",id:"m-"+String(state.next++ + 4).padStart(3,"0"),status:"Baru",owner:"",support:"",next:"",due:"",created:today(),logs:[],indicator:"",measureMonth:"",actual:null,target:null,project:""};
-   logProblem(item,"Masalah dicatat",item.reporter);state.problems.unshift(item);location.hash=problemUrl(item);flash("Masalah masuk Peta Masalah");
+   logProblem(item,"Masalah dicatat",item.reporter);state.problems.unshift(item);location.hash=problemUrl(item);flash("Masalah tercatat");
  });
 }
 function assignProblem(item){
@@ -59,8 +59,8 @@ function assignProblem(item){
 function noteProblem(item){
  if(!item.owner)return;
  const ready=item.status==="Verifikasi";
- showForm("Catat temuan verifikasi",area("Temuan dan bukti verifikasi","validation",item.validation??"",true)+sourcePicker("sourceId",item.sourceId)+field("Indikator terdampak","indicator",'maxlength="90" value="'+esc(item.indicator)+'"')+field("Periode pengukuran","measureMonth",'type="month" value="'+esc(item.measureMonth)+'"')+field("Aktual","actual",'type="number" step="any" min="0" value="'+esc(item.actual??"")+'"')+field("Target","target",'type="number" step="any" min="0" value="'+esc(item.target??"")+'"')+(ready?'<label style="display:flex;align-items:center"><input style="width:18px;min-height:18px" name="ready" type="checkbox"> Tandai siap dinilai prioritas</label>':""),fd=>{
-   const validation=fd.get("validation").trim();if(!validation)return "Isi hasil dan rujukan verifikasi.";
+ showForm("Catat hasil pengecekan",area("Temuan dan buktinya","validation",item.validation??"",true)+sourcePicker("sourceId",item.sourceId)+field("Indikator terdampak","indicator",'maxlength="90" value="'+esc(item.indicator)+'"')+field("Periode pengukuran","measureMonth",'type="month" value="'+esc(item.measureMonth)+'"')+field("Capaian","actual",'type="number" step="any" min="0" value="'+esc(item.actual??"")+'"')+field("Target","target",'type="number" step="any" min="0" value="'+esc(item.target??"")+'"')+(ready?'<label style="display:flex;align-items:center"><input style="width:18px;min-height:18px" name="ready" type="checkbox"> Tandai siap dinilai prioritas</label>':""),fd=>{
+   const validation=fd.get("validation").trim();if(!validation)return "Tulis hasil pengecekan dan sumber buktinya.";
    item.validation=validation;item.sourceId=fd.get("sourceId")||item.sourceId;if(item.sourceId)item.evidence=sourceById(item.sourceId)?.title??item.evidence;item.indicator=fd.get("indicator").trim();item.measureMonth=fd.get("measureMonth");
    item.actual=fd.get("actual")===""?null:Number(fd.get("actual"));item.target=fd.get("target")===""?null:Number(fd.get("target"));
    if(ready&&fd.has("ready"))item.status="Siap dinilai";
@@ -172,7 +172,7 @@ function pageFishPoint(p){
 }
 function editFishboneSummary(r){
  showForm("Edit ringkasan Fishbone",area("Ringkasan Fishbone","title",r.title,true)+
-  '<div class="actions"><button type="button" class="btn secondary" id="summarize-fish-points">Susun rumusan otomatis</button></div>',
+  '<div class="actions"><button type="button" class="btn secondary" id="summarize-fish-points">Buat ringkasan otomatis</button></div>',
  fd=>{const title=fd.get("title").trim();if(!title||title.length>rootDraftLimit)return "Isi ringkasan maksimal "+rootDraftLimit+" karakter.";r.title=title;flash("Ringkasan tersimpan");});
  dialog.querySelector("#summarize-fish-points").onclick=()=>{
    const selected=r.points.filter(p=>rootPriority(p)==="Prioritas");
@@ -259,7 +259,7 @@ function sourceLink(id){
  if(!source)return "—";
  const url=sourceUrl(source.url);
  return url?'<a class="text-link" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.title)+'</a>':
-   esc(source.title)+' <span class="meta">· tautan belum ditambahkan</span>';
+   esc(source.title)+' <span class="meta">· link belum ditambahkan</span>';
 }
 function sourcePicker(key,initial="",required=false,label="Sumber / bukti"){
  const selected=sourceById(initial);
@@ -269,7 +269,7 @@ function fillSourceOptions(input){
  const picker=input.closest(".source-picker"), list=picker.querySelector(".source-options");
  const term=input.value.trim().toLowerCase();
  const results=state.sources.filter(x=>x.title.toLowerCase().includes(term)).slice(0,8);
- list.innerHTML=results.length?results.map(x=>'<button type="button" data-source-choice="'+esc(x.id)+'">'+esc(x.title)+(x.url?"":' <small>· belum ada tautan</small>')+'</button>').join(""):'<p class="meta">Judul belum ditemukan.</p>';
+ list.innerHTML=results.length?results.map(x=>'<button type="button" data-source-choice="'+esc(x.id)+'">'+esc(x.title)+(x.url?"":' <small>· belum ada link</small>')+'</button>').join(""):'<p class="meta">Judul belum ketemu. Coba kata lain.</p>';
  list.hidden=false;
 }
 function selectSource(picker,id){
@@ -360,10 +360,10 @@ function pageTargets(view="active"){
     if(view==="archived")row.push(action("Hapus permanen","delete-target",t.id,"danger"));
     return row;
  });
- const headers=["Indikator","Aktual / target KPI","Study terakhir","Update Study","Tahap"];
+ const headers=["Indikator","Capaian / target KPI","Hasil Study terakhir","Terakhir dicatat","Tahap"];
  if(view==="archived")headers.push("Aksi");
  return heading(config.title,"",action("Tambah target","new-target"))
- +card("",'<div class="target-progress-table">'+table(headers,rows,"Belum ada target untuk pilihan ini.",true)+'</div>',sections+periodFilter,"","filter-head target-filters");
+ +card("",'<div class="target-progress-table">'+table(headers,rows,"Belum ada target di periode ini.",true)+'</div>',sections+periodFilter,"","filter-head target-filters");
 }
 function targetUrl(t,tab="target",detail=""){
  return "#target/"+esc(t.id)+(tab==="target"?"":"/"+tab+(detail?"/"+esc(detail):""));
@@ -394,11 +394,11 @@ function targetSummary(t,performance){
  let analysisStatus;
  if(analyses.length){
    analysisStatus=p||t.archived?'<a class="text-link" href="'+targetUrl(t,"analisis")+'">'+analyses.length+' analisis</a>':
-     routeButton("Lanjut Analisis",targetUrl(t,"analisis"));
+     routeButton("Lanjut analisis",targetUrl(t,"analisis"));
  }else if(t.archived){
    analysisStatus=pill("Belum ada","neutral");
  }else{
-   analysisStatus=t.problem?action("Buat Analisa","new-root",t.id,p?"secondary":""):action("Catat masalah","edit-target",t.id,p?"secondary":"");
+   analysisStatus=t.problem?action("Buat analisis","new-root",t.id,p?"secondary":""):action("Catat masalah","edit-target",t.id,p?"secondary":"");
  }
  const pdsaStatus=p?routeButton(p.status==="Selesai"?"Lihat hasil PDSA":"Buka "+stageName(p.stage),cycleUrl(p),t.archived?"secondary":"")+ '<small>'+esc(p.status)+'</small>':pill("Belum dimulai","neutral");
  const attachment=t.archived&&!t.sourceId?"—":action(t.sourceId?"Buka":"Tambah","target-attachment",t.id,"secondary");
@@ -408,9 +408,9 @@ function targetSummary(t,performance){
  const date=progress&&(progress.updatedOn||progress.date);
  const change=previous?progress.value-previous.value:null;
  const studyDetails=progress?[
-   ...(date?[["Update terakhir",esc(shortDate(date,true))]]:[]),
+   ...(date?[["Terakhir dicatat",esc(shortDate(date,true))]]:[]),
    ...(previous?[["Perubahan sejak "+shortDate(previous.date),n(change)]]:[]),
-   ["Baseline siklus",n(progress.baseline)+(progress.baselinePeriod?" · "+periodLabel(progress.baselinePeriod):"")]
+   ["Angka awal siklus",n(progress.baseline)+(progress.baselinePeriod?" · "+periodLabel(progress.baselinePeriod):"")]
  ]:[];
  const study='<div class="target-study-summary">'+studySummary(progress)+'</div>'+
    (studyDetails.length?'<details class="target-study-details"><summary>Rincian Study</summary>'+dlist(studyDetails)+'</details>':"");
@@ -419,10 +419,10 @@ function targetSummary(t,performance){
    ...(attachment!=="—"?[action(t.sourceId?"Buka lampiran":"Tambah lampiran","target-attachment",t.id,"secondary")]:[]),
    archive
  ];
- return '<div class="target-results">'+card("KPI",'<div class="pad">'+metric("Aktual / target",n(actual)+" / "+n(t.target),kpiNote+" · "+comparison)+'</div>')+
-   card("Study terakhir",study)+'</div>'+
+ return '<div class="target-results">'+card("KPI",'<div class="pad">'+metric("Capaian / target",n(actual)+" / "+n(t.target),kpiNote+" · "+comparison)+'</div>')+
+   card("Hasil Study terakhir",study)+'</div>'+
    card("",'<div class="problem-table">'+table(["Masalah","Analisis","PDSA","Edit masalah","Arsipkan","Lampiran"],rows,undefined,true)+'</div>'+
-     '<details class="target-mobile-actions"><summary>Tindakan lain</summary><div class="actions">'+mobileActions.join("")+'</div></details>');
+     '<details class="target-mobile-actions"><summary>Opsi lain</summary><div class="actions">'+mobileActions.join("")+'</div></details>');
 }
 function targetAttachment(t){
  const existing=t.sourceId?'<p>'+sourceLink(t.sourceId)+'</p>':"";
@@ -444,7 +444,7 @@ function targetAnalysis(t,analytic){
    if(p)primary=routeButton(p.status==="Selesai"?"Lihat hasil PDSA":"Buka "+stageName(p.stage),cycleUrl(p));
    else if(shortlist.some(r=>rootPriority(r)==="Prioritas"))primary=action("Mulai PDSA","start-pdsa",t.id);
    else if(!t.problem)primary=action("Catat masalah","edit-target",t.id);
-   else if(!list.length)primary=action("Buat Analisa","new-root",t.id);
+   else if(!list.length)primary=action("Buat analisis","new-root",t.id);
    else if(pending)primary=action("Nilai penyebab",pending.fishboneId?"edit-fish-point":"score-root",pending.id);
    else if(review)primary=routeButton("Tinjau penyebab",assessmentUrl(review));
    else primary=action("Tambah analisis","new-root",t.id);
@@ -461,7 +461,7 @@ function targetPDSA(t,p,stage,cycleNumber){
      helpInfo("Cara memulai PDSA","Pilih penyebab prioritas di tab Analisis, lalu pilih Mulai PDSA."));
  }
  return cycleContent(p,stage,cycleNumber)
- +'<details class="card compact-disclosure"><summary>Info siklus</summary><div class="pad">'+dlist([["PIC siklus",p.owner],["Target KPI",n(t.target)+" · "+periodLabel(t.period)],["Sumber baseline",p.source]])+(p.sourceId?'<div class="tagline">'+sourceLink(p.sourceId)+'</div>':"")+'</div></details>'
+ +'<details class="card compact-disclosure"><summary>Info siklus</summary><div class="pad">'+dlist([["PIC siklus",p.owner],["Target KPI",n(t.target)+" · "+periodLabel(t.period)],["Sumber angka awal",p.source]])+(p.sourceId?'<div class="tagline">'+sourceLink(p.sourceId)+'</div>':"")+'</div></details>'
  +cycleHistory(p,cycleNumber);
 }
 function changeTargetArchive(t,archive){
@@ -605,21 +605,21 @@ function pageRootPriority(){
 }
 function pageSources(){
  const items=state.sources;
- return heading("Sumber Data","",action("Tambah sumber","new-source")+helpInfo("Cara memakai sumber","Daftarkan judul dan tautan file sekali. Cari judul saat mengisi bukti atau baseline."))
+ return heading("Lampiran","",action("Tambah lampiran","new-source")+helpInfo("Cara pakai lampiran","Simpan judul dan link sekali. Cari judulnya saat butuh bukti di Analisis atau PDSA."))
  +card("Daftar sumber",'<div id="source-register">'+sourceRows(items)+'</div>','<div class="filters"><input type="search" id="source-filter" placeholder="Cari judul sumber" aria-label="Cari judul sumber"></div>');
 }
-function sourceRows(items){return table(["Judul file","Akses tautan","Catatan","Aksi"],items.map(x=>[
- '<strong>'+esc(x.title)+'</strong>',sourceUrl(x.url)?'<a class="text-link" href="'+esc(sourceUrl(x.url))+'" target="_blank" rel="noopener noreferrer">Buka tautan</a>':pill("Belum ada tautan","neutral"),esc(x.notes||"—"),action("Edit","edit-source",x.id,"secondary")
+function sourceRows(items){return table(["Judul dokumen","Link dokumen","Catatan","Aksi"],items.map(x=>[
+ '<strong>'+esc(x.title)+'</strong>',sourceUrl(x.url)?'<a class="text-link" href="'+esc(sourceUrl(x.url))+'" target="_blank" rel="noopener noreferrer">Buka link</a>':pill("Belum ada link","neutral"),esc(x.notes||"—"),action("Edit","edit-source",x.id,"secondary")
  ]),"Sumber tidak ditemukan.",true);}
 function editSource(x){
- showForm(x?"Edit sumber":"Tambah sumber",field("Judul file","title",'required maxlength="125" value="'+esc(x?.title||"")+'"')+field("Tautan akses tim","url",'type="url" required placeholder="https://" value="'+esc(x?.url||"")+'"')+area("Catatan","notes",x?.notes||""),fd=>{
+ showForm(x?"Edit sumber":"Tambah lampiran",field("Judul dokumen","title",'required maxlength="125" value="'+esc(x?.title||"")+'"')+field("Tautan akses tim","url",'type="url" required placeholder="https://" value="'+esc(x?.url||"")+'"')+area("Catatan","notes",x?.notes||""),fd=>{
   const title=fd.get("title").trim(),raw=fd.get("url").trim();let url;
   try{url=new URL(raw);}catch{return "Masukkan URL yang valid.";}
   if(!sourceUrl(url.href))return "Gunakan URL HTTPS tanpa kredensial.";
   if(!title||state.sources.some(s=>s.id!==x?.id&&s.title.toLowerCase()===title.toLowerCase()))return "Gunakan judul sumber yang unik.";
   const entry={title,url:url.href,notes:fd.get("notes").trim()};
   if(x)Object.assign(x,entry);else state.sources.push({...entry,id:"src-"+state.next++});
-  flash("Sumber data tersimpan");
+  flash("Lampiran tersimpan");
  });
 }
 function targetForm(t,editRecord=false){
@@ -629,7 +629,7 @@ function targetForm(t,editRecord=false){
    field("Nama indikator","title",'required maxlength="90" value="'+esc(t?.title??"")+'"')
    +field("Unit","unit",'required maxlength="65" value="'+esc(t?.unit??"")+'"')
    +targetPeriodFields(t?.period??today().slice(0,7))
-   +field("Aktual","actual",'type="number" required min="0" step="any" value="'+esc(t?.actual??"")+'"')
+   +field("Capaian","actual",'type="number" required min="0" step="any" value="'+esc(t?.actual??"")+'"')
    +field("Target","target",'type="number" required min="0.01" step="any" value="'+esc(t?.target??"")+'"'):"";
  const caption=edit?(editRecord?"Edit target":"Catat pernyataan masalah"):"Tambah target";
  const extras=area("Pernyataan masalah","problem",t?.problem||"",!hasMeasures)+field("PIC identifikasi","owner",'maxlength="75" value="'+esc(t?.owner||"")+'"')+sourcePicker("sourceId",t?.sourceId,false,"Sumber data");
@@ -694,10 +694,10 @@ function rootForm(t,r){
  const methodControl=r?"":inputSelect("Metode analisis","method",methods.map(x=>[x,x]))+existingLink;
  let autoDraft=!r?.title||r.generatedTitle===r.title;
  const statusControl=inputSelect("Status verifikasi","status",[...new Set([r?.status??"Dugaan","Dugaan","Terverifikasi","Gugur"])].map(x=>[x,x]));
- showForm(r?"Edit analisis akar masalah":"Analisis akar masalah",methodControl+'<section class="ai-fill"><div class="actions"><button type="button" class="btn soft" id="fill-analysis">Fill by AI</button><span class="pill neutral">Simulasi</span>'+helpInfo("Cara kerja Fill by AI","Mengisi kolom kosong dengan contoh dugaan. Cek dengan bukti sebelum verifikasi.")+'</div><p id="fill-analysis-note" class="meta" aria-live="polite"></p></section><div id="method-fields"></div>'+area("Rumusan akar masalah","title",r?.title||"",true)+'<div class="actions"><button type="button" class="btn secondary" id="root-draft">Susun rumusan otomatis</button><span id="root-draft-hint" class="meta" aria-live="polite"></span></div>'+'<div id="root-verification">'+sourcePicker("sourceId",r?.sourceId)+area("Hasil verifikasi atau rencana pengecekan","note",r?.note||"")+statusControl+'</div>',fd=>{
+ showForm(r?"Edit analisis akar masalah":"Analisis akar masalah",methodControl+'<section class="ai-fill"><div class="actions"><button type="button" class="btn soft" id="fill-analysis">Bantu isi draf</button><span class="pill neutral">Draf otomatis</span>'+helpInfo("Cara kerja Bantu isi draf","Mengisi kolom kosong dengan contoh dugaan. Cek dengan bukti sebelum verifikasi.")+'</div><p id="fill-analysis-note" class="meta" aria-live="polite"></p></section><div id="method-fields"></div>'+area("Rumusan akar masalah","title",r?.title||"",true)+'<div class="actions"><button type="button" class="btn secondary" id="root-draft">Buat ringkasan otomatis</button><span id="root-draft-hint" class="meta" aria-live="polite"></span></div>'+'<div id="root-verification">'+sourcePicker("sourceId",r?.sourceId)+area("Hasil verifikasi atau rencana pengecekan","note",r?.note||"")+statusControl+'</div>',fd=>{
    const method=r?.method??fd.get("method"),status=method==="5 Why"?fd.get("status"):"Dugaan",title=fd.get("title").trim(),note=fd.get("note").trim(),sourceId=fd.get("sourceId");
    if(!title)return "Tulis rumusan akar masalah.";
-   if(status==="Terverifikasi"&&(!sourceById(sourceId)?.url||!note))return "Pilih sumber bukti yang sudah memiliki tautan dan isi hasil verifikasi.";
+   if(status==="Terverifikasi"&&(!sourceById(sourceId)?.url||!note))return "Pilih lampiran yang punya link, lalu catat hasil pengecekan.";
    let steps=[],branch="",bones={};
    if(method==="5 Why"){
       const answers=Array.from({length:5},(_,i)=>fd.get("why"+i).trim());
@@ -733,7 +733,7 @@ function rootForm(t,r){
    const method=r?.method??dialog.querySelector('[name="method"]').value;
    dialog.querySelector("#root-verification").hidden=method!== "5 Why";
    const html=method==="5 Why"?Array.from({length:5},(_,i)=>area("Mengapa "+(i+1),"why"+i,r?.steps[i]??"",i<2)).join("")
-     :'<div class="actions"><span class="meta">Satu poin per baris</span>'+helpInfo("Cara isi Fishbone","Isi kategori yang relevan, lalu simpan. Bukti, verifikasi, dan skor dikelola untuk tiap poin.")+'</div>'+fishboneOptions.map((label,i)=>area(label,"fish"+i,(r?.bones?.[label]??(r?.branch===label?r?.steps:[])??[]).join("\n"))).join("")+inputSelect("Kategori akar yang ditelusuri","branch",[...new Set([r?.branch||fishboneOptions[0],...fishboneOptions])].map(x=>[x,x]));
+     :'<div class="actions"><span class="meta">Satu poin per baris</span>'+helpInfo("Cara isi Fishbone","Isi kategori yang relevan, lalu simpan. Setelah simpan, beri skor dan tambahkan bukti pada poin yang perlu ditindaklanjuti.")+'</div>'+fishboneOptions.map((label,i)=>area(label,"fish"+i,(r?.bones?.[label]??(r?.branch===label?r?.steps:[])??[]).join("\n"))).join("")+inputSelect("Kategori akar yang ditelusuri","branch",[...new Set([r?.branch||fishboneOptions[0],...fishboneOptions])].map(x=>[x,x]));
    dialog.querySelector("#method-fields").innerHTML=html;
  }
  const select=dialog.querySelector('[name="method"]'), title=dialog.querySelector('[name="title"]');
@@ -809,12 +809,12 @@ function startProject(t){
  const cause=eligible.length>1?inputSelect("Penyebab prioritas","assessmentId",[
    ["","Pilih penyebab"],...eligible.map(r=>[r.id,codedName(r.code,r.title)])
  ]):dlist([["Penyebab prioritas",esc(codedName(eligible[0].code,eligible[0].title))]]);
- const context='<div class="hint"><strong>'+esc(t.title)+'</strong>'+dlist([["Baseline",n(t.actual)+" · "+periodLabel(t.period)]])+
+ const context='<div class="hint"><strong>'+esc(t.title)+'</strong>'+dlist([["Angka awal",n(t.actual)+" · "+periodLabel(t.period)]])+
    (source?'<p class="meta">'+sourceLink(source.id)+'</p>':"")+'</div>';
  showForm("Mulai PDSA",context+cause+field("PIC siklus","owner",'required maxlength="70" value="'+esc(t.owner||"")+'"')
  +field("Bulan siklus","period",'type="month" required value="'+esc(month)+'"')
  +cycleGoalSummary(t)
- +(source?"":sourcePicker("sourceId","",true,"Sumber baseline")),fd=>{
+ +(source?"":sourcePicker("sourceId","",true,"Sumber angka awal")),fd=>{
    const assessment=eligible.length===1?eligible[0]:eligible.find(r=>r.id===fd.get("assessmentId"));
    if(!assessment)return "Pilih penyebab prioritas.";
    if(source)fd.set("sourceId",source.id);
@@ -920,7 +920,7 @@ function canEdit(){return access==="editor";}
 function flash(message){if(working&&pendingNotice!==null){pendingNotice=message;return;}const toast=document.getElementById("toast");toast.textContent=message;toast.hidden=false;clearTimeout(flash.timer);flash.timer=setTimeout(()=>toast.hidden=true,3200);}
 function barChart(points,goal,label){if(!points.length)return '<div class="empty">Belum ada titik pengukuran.</div>';const max=Math.max(...points.map(x=>x.value),goal??0)*1.2||1;
 return '<div class="chart" role="img" aria-label="'+esc(label+" "+points.map(x=>x.label+" "+x.value).join(", "))+'"><div class="bars">'+points.map((point,i)=>'<div class="bar-slot"><div class="bar '+(i===points.length-1?"last":"")+'" style="--value:'+Math.max(0,point.value/max*100)+'%"><b>'+n(point.value)+'</b></div></div>').join("")+'</div><div class="chart-labels">'+points.map(x=>'<span>'+esc(x.label)+'</span>').join("")+'</div></div>';}
-function history(p){const updates=[...p.updates].reverse();return updates.length?'<div class="pad history">'+updates.map(u=>'<div class="history-item"><div><strong>'+esc(ideaName(p,u.metric))+' · '+updateText(u)+'</strong><small>'+shortDate(u.date,true)+' · '+(u.sourceId?sourceLink(u.sourceId):esc(u.source))+'</small>'+(u.note?'<p>'+esc(u.note)+'</p>':"")+'</div><div>'+statusPill(u.status)+'</div></div>').join("")+'</div>':'<div class="empty">Belum ada update progres.</div>';}
+function history(p){const updates=[...p.updates].reverse();return updates.length?'<div class="pad history">'+updates.map(u=>'<div class="history-item"><div><strong>'+esc(ideaName(p,u.metric))+' · '+updateText(u)+'</strong><small>'+shortDate(u.date,true)+' · '+(u.sourceId?sourceLink(u.sourceId):esc(u.source))+'</small>'+(u.note?'<p>'+esc(u.note)+'</p>':"")+'</div><div>'+statusPill(u.status)+'</div></div>').join("")+'</div>':'<div class="empty">Belum ada hasil progres.</div>';}
 function pageProjects(){
  const filters='<div class="filters"><input id="search" type="search" placeholder="Cari proyek" aria-label="Cari proyek"><select id="unit-filter" aria-label="Filter unit"><option value="">Semua unit</option>'+[...new Set(state.projects.map(p=>p.unit))].map(v=>'<option>'+esc(v)+'</option>').join("")+'</select><select id="status-filter" aria-label="Filter status"><option value="">Semua status</option><option>Berjalan</option><option>Draf</option><option>Selesai</option></select></div>';
  return heading("Proyek","",helpInfo("Alur siklus PDSA","Mulai dari target yang belum tercapai. Telusuri akar masalah di Analisis, beri skor, lalu pilih penyebab prioritas untuk memulai PDSA. Hasil Study tampil kembali di Target yang terhubung."))
@@ -939,19 +939,19 @@ function renderProjectRows(projects){
      stageName(p.stage),statusPill(p.status),u?numeric(updateText(u))+'<small>'+shortDate(u.updatedOn||u.date,true)+'</small>':"—",
      action("Hapus proyek","delete-project",p.id,"danger")];
  });
- return table(["Indikator","Target asal","Siklus","Tahap","Status","Update terakhir","Aksi"],rows,"Tidak ada proyek yang cocok.",true);
+ return table(["Indikator","Target asal","Siklus","Tahap","Status","Terakhir dicatat","Aksi"],rows,"Tidak ada proyek yang cocok.",true);
 }
 function pagePriority(){return heading("Prioritas","Nilai masalah berdasarkan bukti, lalu tentukan indikator yang akan ditangani.","","Penilaian indikator")
   +'<div class="notice">Skor usulan · 1 poin per kriteria dengan bukti. Buka setiap indikator untuk melihat seluruh kriteria dan catat hasil penilaian.</div>'
-  +card("Tabel Identifikasi Prioritas",table(["Indikator","Aktual / target","Kriteria dengan bukti","Total poin","Keputusan",""],state.priorities.map(p=>['<strong>'+esc(p.title)+'</strong><small>'+esc(p.unit)+'</small>',numeric((p.actual===null?"—":n(p.actual))+" / "+(p.target===null?"—":n(p.target)))+(p.measureMonth?'<small>'+esc(periodLabel(p.measureMonth))+'</small>':""),esc(criteria.filter(([id])=>p.scores[id]).map(([,label])=>label).join(", ")||"Belum dinilai"),numeric(Object.values(p.scores).filter(Boolean).length),statusPill(p.choice),action("Nilai","priority",p.id,"secondary")])));}
+  +card("Tabel Identifikasi Prioritas",table(["Indikator","Capaian / target","Kriteria dengan bukti","Total poin","Keputusan",""],state.priorities.map(p=>['<strong>'+esc(p.title)+'</strong><small>'+esc(p.unit)+'</small>',numeric((p.actual===null?"—":n(p.actual))+" / "+(p.target===null?"—":n(p.target)))+(p.measureMonth?'<small>'+esc(periodLabel(p.measureMonth))+'</small>':""),esc(criteria.filter(([id])=>p.scores[id]).map(([,label])=>label).join(", ")||"Belum dinilai"),numeric(Object.values(p.scores).filter(Boolean).length),statusPill(p.choice),action("Nilai","priority",p.id,"secondary")])));}
 function fishboneProjectHistory(p){
  const links=state.roots.filter(r=>isFishbone(r)&&r.project===p.id);
  return links.length?card("Riwayat Fishbone terkait",'<div class="pad actions">'+links.map(r=>routeButton(r.title,"#akar/"+esc(r.id),"secondary")).join("")+'</div>'):"";
 }
-function pageProject(p){const active=latest(p), roots=assessmentEntries().filter(r=>r.project===p.id);return heading(p.title,p.unit+" · PIC siklus "+p.owner,routeButton("Daftar proyek","#proyek","secondary")+routeButton("Buka siklus aktif",cycleUrl(p)), "Info siklus")
+function pageProject(p){const active=latest(p), roots=assessmentEntries().filter(r=>r.project===p.id);return heading(p.title,p.unit+" · PIC siklus "+p.owner,routeButton("Proyek","#proyek","secondary")+routeButton("Buka siklus aktif",cycleUrl(p)), "Info siklus")
   +(roots.length?card("Akar atau poin yang ditangani",rootTable(roots)):"")
   +fishboneProjectHistory(p)
-  +'<div class="metrics">'+metric("Baseline",n(p.baseline),periodLabel(p.baselinePeriod??"2026-11"))+metric("Sasaran siklus",n(cycleGoal(p)),periodLabel(p.period))+metric("Capaian siklus",active?n(active.value):"—",active?shortDate(active.date,true):"Belum ada update")+'</div>'
+  +'<div class="metrics">'+metric("Angka awal",n(p.baseline),periodLabel(p.baselinePeriod??"2026-11"))+metric("Sasaran siklus",n(cycleGoal(p)),periodLabel(p.period))+metric("Capaian siklus",active?n(active.value):"—",active?shortDate(active.date,true):"Belum ada hasil")+'</div>'
     +cycleHistory(p);}
 function cycleHistory(p,selected){
  const current=latest(p);
@@ -964,16 +964,16 @@ function cycleHistory(p,selected){
    table(["Siklus","Periode","Hasil / target","Status","Aksi"],rows,undefined,true)+'</details>';
 }
 function pageCycle(p,stage,cycleNumber){
- return heading(stageName(stage)+" · "+p.title,"",routeButton("Daftar proyek","#proyek","secondary")+routeButton("Info siklus",projectUrl(p),"secondary"))
+ return heading(stageName(stage)+" · "+p.title,"",routeButton("Proyek","#proyek","secondary")+routeButton("Info siklus",projectUrl(p),"secondary"))
    +cycleContent(p,stage,cycleNumber)+cycleHistory(p,cycleNumber);
 }
 function cycleContent(project,stage,cycleNumber){
  const archived=cycleNumber?project.archives.find(item=>item.number===Number(cycleNumber)):null;
- const currentLink=routeButton("Kembali ke siklus terkini",cycleUrl(project),"secondary");
+ const currentLink=routeButton("Kembali ke siklus aktif",cycleUrl(project),"secondary");
  if(cycleNumber&&!archived)return card("Siklus tidak ditemukan",'<div class="pad">'+currentLink+'</div>');
  if(archived&&!archived.ideas)return card("Ringkasan "+cycleLabel(archived.number),'<div class="pad">'+dlist([
    ["Periode",periodLabel(archived.period)],["Hasil / target",(archived.result??"—")+" / "+archived.goal],
-   ["Pembelajaran",archived.summary||"—"]
+   ["Yang dipelajari",archived.summary||"—"]
  ])+'<p class="meta score-detail">Riwayat ini tersimpan sebagai ringkasan.</p></div>',currentLink);
  const p=archived?{...project,...archived,customIdeas:archived.ideas,status:"Selesai",standardization:null}:project;
  const u=latest(p), label=stages.find(([key])=>key===stage)[2];
@@ -985,7 +985,7 @@ function cycleContent(project,stage,cycleNumber){
 }
 function pagePlan(p){
  const editable=!!targetForProject(p)&&p.status!=="Selesai";
- const headers=["Masalah","Ide uji","Deadline","Ukuran keberhasilan","PIC"];
+ const headers=["Masalah","Ide uji","Tenggat","Ukuran keberhasilan","PIC"];
  if(editable)headers.push("Aksi");
  const rows=ideas(p).map(i=>{
    const carry=i.actDecision?'<small>'+esc(i.actDecision.choice+' · '+cycleLabel(i.actDecision.number))+'</small>'+
@@ -998,9 +998,9 @@ function pagePlan(p){
    if(editable)row.push(action("Edit","edit-idea",p.id+"|"+i.id,"secondary"));
    return row;
  });
- const context="Baseline "+n(p.baseline)+" ("+periodLabel(p.baselinePeriod??"2026-11")+") · Sasaran siklus "+n(cycleGoal(p))+" ("+periodLabel(p.period)+"). ";
- return card("Rencana uji",'<div class="plan-table">'+table(headers,rows,"Belum ada ide uji.",true)+'</div>',
-   helpInfo("Panduan SMART",context+"Kode P menandai penyebab dari Analisis, M penyebab yang diisi di Plan, I ide uji, dan S siklus. Tulis tindakan spesifik dengan ukuran, target, PIC, dan tenggat."));
+ const context="Angka awal "+n(p.baseline)+" ("+periodLabel(p.baselinePeriod??"2026-11")+") · Sasaran siklus "+n(cycleGoal(p))+" ("+periodLabel(p.period)+"). ";
+ return card("Rencana uji",'<div class="plan-table">'+table(headers,rows,"Tambahkan ide yang mau kamu coba.",true)+'</div>',
+   helpInfo("Panduan SMART",context+"Kode P menandai penyebab dari Analisis, M penyebab yang diisi di Plan, I ide uji, dan S siklus. Tulis apa yang akan dicoba, cara mengukurnya, targetnya, siapa PIC-nya, dan kapan selesai."));
 }
 function pageDo(p){
  const editable=!!targetForProject(p)&&p.status!=="Selesai";
@@ -1012,16 +1012,16 @@ function pageDo(p){
    if(editable)row.push(action("Edit","edit-do",p.id+"|"+index,"secondary"));
    return row;
  });
- return card("Log pelaksanaan",table(headers,rows,"Belum ada kegiatan.",true),
+ return card("Log pelaksanaan",table(headers,rows,"Belum ada kegiatan yang dicatat di Do.",true),
    helpInfo("Catatan Do","Catat tanggal pelaksanaan, bukti, dan kendala per ide uji."));
 }
 function pageStudy(p,current){
  const points=sorted(p,"outcome").slice(-6).map(u=>({label:shortDate(u.date),value:u.value}));
  const goal=cycleGoal(p);
  const remaining=current?goal-current.value:null;
- return '<div class="metrics">'+metric("Baseline "+periodLabel(p.baselinePeriod??"2026-11"),n(p.baseline),p.kind)+metric("Aktual kumulatif",current?n(current.value):"—",current?"s.d. "+shortDate(current.date,true):"Belum ada update")+metric("Sasaran siklus",n(goal),remaining===null?periodLabel(p.period):remaining>0?n(remaining)+" menuju sasaran":"Sasaran tercapai")+'</div>'
- +'<div class="split">'+card("Progres indikator",barChart(points,goal,"Perkembangan aktual kumulatif"),helpInfo("Cara baca progres","Setiap titik memakai angka kumulatif sampai tanggal batas data."),"","stack")+card("Riwayat update",history(p))+'</div>'
- +card("Ukuran setiap ide",table(["Ide dan ukuran","Prediksi","Aktual terakhir","Status"],ideas(p).map(i=>{const u=latest(p,i.id);return ['<strong>'+esc(ideaName(p,i.id))+'</strong><small>'+esc(i.measure)+'</small>',numeric("≥"+n(i.target)+"%"),u?numeric(updateText(u))+'<small>'+n(u.num)+' / '+n(u.den)+'</small>':"—",u?statusPill(u.status):pill("Belum diukur","neutral")];}),undefined,true));}
+ return '<div class="metrics">'+metric("Angka awal "+periodLabel(p.baselinePeriod??"2026-11"),n(p.baseline),p.kind)+metric("Capaian kumulatif",current?n(current.value):"—",current?"s.d. "+shortDate(current.date,true):"Belum ada hasil")+metric("Sasaran siklus",n(goal),remaining===null?periodLabel(p.period):remaining>0?n(remaining)+" menuju sasaran":"Sasaran tercapai")+'</div>'
+ +'<div class="split">'+card("Perkembangan KPI",barChart(points,goal,"Perkembangan aktual kumulatif"),helpInfo("Cara baca grafik","Tiap titik menunjukkan total capaian sampai tanggal itu."),"","stack")+card("Riwayat hasil",history(p))+'</div>'
+ +card("Ukuran setiap ide",table(["Ide dan ukuran","Prediksi","Capaian terakhir","Status"],ideas(p).map(i=>{const u=latest(p,i.id);return ['<strong>'+esc(ideaName(p,i.id))+'</strong><small>'+esc(i.measure)+'</small>',numeric("≥"+n(i.target)+"%"),u?numeric(updateText(u))+'<small>'+n(u.num)+' / '+n(u.den)+'</small>':"—",u?statusPill(u.status):pill("Belum diukur","neutral")];}),undefined,true));}
 function testedIdeas(p){
  return ideas(p).filter(i=>latest(p,i.id)||p.activities.some(a=>a.idea===i.id));
 }
@@ -1037,10 +1037,10 @@ function pageAct(p,u,archived=false){
  let next="", guidance="";
  if(editable){
    if(!u){
-     guidance="Hasil indikator utama belum dicatat.";
+     guidance="Catat hasil KPI di Study dulu.";
      next=routeButton("Buka Study",cycleUrl(p,"study"));
    }else if(pending.length){
-     guidance=pending.length+" ide belum diputuskan.";
+     guidance=pending.length+" ide masih perlu keputusan.";
      next=action("Catat keputusan","decide",p.id+"|"+pending[0].id);
    }else{
      next=reached?action("Bakukan dan Pantau","standardize-cycle",p.id):
@@ -1059,11 +1059,11 @@ function pageAct(p,u,archived=false){
  if(p.standardization){
    const m=p.standardization;
    return decisions+card("Bakukan dan Pantau",result+'<div class="pad">'+dlist([
-     ["Pembakuan",m.standard],["PIC",m.owner],["Jadwal pemantauan",m.frequency],["Kapan ditindaklanjuti",m.trigger||"—"]
+     ["Pembakuan",m.standard],["PIC",m.owner],["Jadwal pemantauan",m.frequency],["Kapan perlu dicek lagi",m.trigger||"—"]
    ])+'</div>');
  }
  if(archived)return decisions+card("Tindak lanjut",result+'<div class="pad">'+dlist([
-   ["Keputusan","Lanjut ke "+cycleLabel(p.number+1)],["Pembelajaran",p.summary||"—"]
+   ["Keputusan","Lanjut ke "+cycleLabel(p.number+1)],["Yang dipelajari",p.summary||"—"]
  ])+'</div>');
  return card("Tindak lanjut",result+(guidance?'<p class="pad meta act-guidance">'+esc(guidance)+'</p>':""),next)+decisions;
 }
@@ -1073,7 +1073,7 @@ function render(){
  const parts=location.hash.slice(1).split("/"), page=parts[0]==="workspace"?"target":parts[0]||"target";
  const p=project(parts[1]), item=problem(parts[1]), target=targetById(parts[1]), root=rootById(parts[1]), point=page==="poin"?assessmentById(parts[1]):null;
  const stage=stages.some(([id])=>id===parts[2])?parts[2]:p?.stage;
- const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["sumber","Sumber Data"]];
+ const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["sumber","Lampiran"]];
  const selected=["siklus","proyek"].includes(page)?"proyek":
    ["akar","poin","masalah"].includes(page)?"target":page;
  document.getElementById("nav").innerHTML=navs.map(([id,label])=>'<a href="#'+id+'" '+(selected===id?'aria-current="page"':'')+'><span class="nav-icon '+id+'" aria-hidden="true"></span>'+label+'</a>').join("");
@@ -1105,7 +1105,7 @@ function showForm(title,fields,onSubmit,buttonLabel="Simpan",buttonTone=""){
  dialog.querySelector("form").onsubmit=async e=>{
    e.preventDefault();
    const requiredSources=[...dialog.querySelectorAll("[data-source-required]")];
-   if(requiredSources.some(field=>!sourceById(field.value)?.url)){dialog.querySelector(".form-error").textContent="Pilih sumber yang sudah memiliki tautan dari hasil pencarian.";return;}
+   if(requiredSources.some(field=>!sourceById(field.value)?.url)){dialog.querySelector(".form-error").textContent="Pilih lampiran yang sudah punya link dari hasil pencarian.";return;}
    const fields=new FormData(e.target);
 
    await runChange(()=>onSubmit(fields),{form:true});
@@ -1128,7 +1128,7 @@ function newUpdate(p){
  if(p.status==="Selesai"){flash("Siklus sudah ditutup");return;}
  const all=ideas(p);
  const initialDate=latest(p)?.date??p.period+"-01";
- showForm("Tambah update Study",
+ showForm("Catat hasil Study",
   inputSelect("Ukuran","metric",[["outcome","Indikator utama · "+p.title],...all.map(i=>[i.id,ideaName(p,i.id)])])
   +field("Tanggal batas data","date",'type="date" required value="'+initialDate+'"')
   +'<div id="update-fields"></div>'
@@ -1143,10 +1143,10 @@ function newUpdate(p){
     const prior=p.updates.find(u=>u.metric===metric&&u.date===date&&u.status!=="Digantikan");
     if(prior)prior.status="Digantikan";
     p.updates.push({date,updatedOn:today(),metric,...fields,source,sourceId,note:fd.get("note"),status:"Tercatat"});
-    p.stage="study";p.status="Berjalan";location.hash=cycleUrl(p,"study");flash("Update Study tersimpan");
+    p.stage="study";p.status="Berjalan";location.hash=cycleUrl(p,"study");flash("Hasil Study tersimpan");
  });
  const select=dialog.querySelector('[name="metric"]');
- function sync(){dialog.querySelector("#update-fields").innerHTML=select.value==="outcome"?field("Aktual kumulatif","value",'type="number" min="0" step="1" required'):field("Pembilang","num",'type="number" min="0" step="1" required')+field("Penyebut","den",'type="number" min="1" step="1" required');}
+ function sync(){dialog.querySelector("#update-fields").innerHTML=select.value==="outcome"?field("Capaian kumulatif","value",'type="number" min="0" step="1" required'):field("Pembilang","num",'type="number" min="0" step="1" required')+field("Penyebut","den",'type="number" min="1" step="1" required');}
  select.onchange=sync;sync();
 }
 function priorityDetail(item){
@@ -1197,7 +1197,7 @@ function ideaForm(p,idea){
  showForm(idea?"Edit ide "+idea.code:"Tambah ide uji",
    picker+area("Masalah","cause",idea?.cause??initial?.title??"",true)
    +field("Ide uji","title",'required maxlength="110" value="'+esc(idea?.title)+'" placeholder="Contoh Buat rekap kunjungan harian"')
-   +field("Deadline","deadline",'type="date" required value="'+esc(idea?.deadline)+'"')
+   +field("Tenggat","deadline",'type="date" required value="'+esc(idea?.deadline)+'"')
    +field("Ukuran keberhasilan","measure",'required maxlength="110" value="'+esc(idea?.measure)+'" placeholder="Contoh Hari kerja dengan rekap terisi"')
    +field("Target keberhasilan (%)","target",'type="number" min="1" max="100" step="any" required value="'+esc(idea?.target)+'"')
    +field("PIC","pic",'required maxlength="80" value="'+esc(idea?.pic??p.owner)+'"')
@@ -1245,7 +1245,7 @@ function standardizeCycle(p){
  showForm("Bakukan dan Pantau",context+area("Pembakuan yang dilakukan","standard","",true)+
    field("PIC pemantauan","owner",'required maxlength="90" value="'+esc(p.owner)+'"')+
    field("Jadwal pemantauan","frequency",'required maxlength="90" value="Bulanan"')+
-   area("Kapan tindak lanjut diperlukan","trigger"),fd=>{
+   area("Kapan perlu dicek lagi","trigger"),fd=>{
    const standardization=Object.fromEntries(["standard","owner","frequency","trigger"].map(key=>[key,fd.get(key).trim()]));
    if(!standardization.standard||!standardization.owner||!standardization.frequency)return "Isi pembakuan, PIC, dan jadwal pemantauan.";
    if(!persistCycleChange(p,{standardization,summary:standardization.standard,stage:"act",status:"Selesai",goal:cycleGoal(p)}))return "Perubahan belum tersimpan. Coba lagi.";
@@ -1263,7 +1263,7 @@ function nextCycle(p){
  showForm("Lanjut ke Siklus "+(number+1),
    field("Bulan siklus","period",'required type="month" min="'+month+'" value="'+month+'"')+
    cycleGoalSummary(t)+
-   area("Pembelajaran untuk siklus berikutnya","summary",p.summary??"",true),fd=>{
+   area("Yang dipelajari untuk siklus berikutnya","summary",p.summary??"",true),fd=>{
    const period=fd.get("period"), summary=fd.get("summary").trim();
    if(!isMonthlyPeriod(period)||period<month)return "Pilih bulan setelah periode siklus ini.";
    if(!summary)return "Isi pembelajaran untuk siklus berikutnya.";

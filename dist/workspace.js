@@ -30,36 +30,97 @@ function resetWorkspace() {
 
 let loginMethod = "otp";
 
-function renderLogin(title, description, fields) {
+function showLanding() {
   resetWorkspace();
   main.dataset.login = "";
   main.innerHTML = `
-    <section class="login-layout" aria-labelledby="login-title">
-      <div class="login-cover">
+    <div class="landing">
+      <header class="landing-nav">
         <div class="login-brand"><span class="brandmark" aria-hidden="true">◫</span>Runtut Lebih Baik</div>
-        <div class="login-art" aria-hidden="true">
-          <div class="login-art-grid">
-            <span></span><span></span><span></span>
-          </div>
-          <div class="login-art-orbit"></div>
-          <div class="login-art-tile"></div>
+        <nav aria-label="Navigasi halaman">
+          <a href="#cara-kerja">Cara kerja</a>
+          <button type="button" class="btn secondary" data-auth="login">Masuk</button>
+        </nav>
+      </header>
+      <section class="landing-hero" aria-labelledby="landing-title">
+        <div class="landing-hero-copy">
+          <p class="landing-category">Ruang kerja PDSA</p>
+          <h1 id="landing-title">Target meleset.<br>Mulai benahinya dari sini.</h1>
+          <p>Temukan penyebabnya, uji satu perbaikan, dan lihat hasilnya. Target, PIC, dan bukti ada di satu tempat.</p>
+          <button type="button" class="btn landing-primary" data-auth="login">Mulai Perjalanan <span aria-hidden="true">↗</span></button>
         </div>
-        <p class="login-cover-caption">Ruang kerja PDSA</p>
-      </div>
-      <div class="login-panel">
-        <h1 id="login-title">${title}</h1>
-        <p id="login-description">${description}</p>
-        <form id="workspace-login">${fields}
-          <p id="workspace-login-status" role="status" aria-atomic="true"></p>
-        </form>
-      </div>
-    </section>`;
-  return document.getElementById("workspace-login");
+        <div class="landing-preview" aria-label="Contoh tampilan pemantauan target">
+          <div class="preview-top"><span>Contoh target</span><span>Study</span></div>
+          <div class="preview-name">Kunjungan poliklinik</div>
+          <div class="preview-value">84 <span>/ 100 kunjungan</span></div>
+          <div class="preview-progress" role="progressbar" aria-label="Contoh capaian target" aria-valuenow="84"><span></span></div>
+          <div class="preview-details"><span>PIC · Koordinator Poli</span><span>Periode · November</span></div>
+        </div>
+      </section>
+      <section class="landing-section" aria-labelledby="masalah-title">
+        <h2 id="masalah-title">Sering ketemu yang begini?</h2>
+        <div class="landing-cards">
+          <article><span class="landing-icon" aria-hidden="true">↗</span><h3>Angka meleset, penyebabnya belum jelas</h3><p>Bandingkan capaian dengan target. Pakai 5 Why atau Fishbone untuk mengurai penyebab dan menilai mana yang perlu ditangani dulu.</p></article>
+          <article><span class="landing-icon" aria-hidden="true">✓</span><h3>Banyak ide, tindak lanjutnya tercecer</h3><p>Catat setiap ide uji beserta PIC, tenggat, dan ukuran keberhasilan. Ambil bukti dari daftar Lampiran saat dibutuhkan.</p></article>
+          <article><span class="landing-icon" aria-hidden="true">↻</span><h3>Sudah dicoba, hasilnya susah dilacak</h3><p>Catat hasil di Study dan putuskan langkah berikutnya di Act. Buka lagi riwayat siklus kapan pun tim perlu melihatnya.</p></article>
+        </div>
+      </section>
+      <section class="landing-section landing-steps" id="cara-kerja" aria-labelledby="langkah-title">
+        <h2 id="langkah-title">Satu alur, dari masalah sampai tindak lanjut</h2>
+        <ol>
+          <li><strong>Target</strong><p>Catat angka yang ingin dicapai dan selisihnya.</p></li>
+          <li><strong>Analisis</strong><p>Petakan dan pilih penyebab yang perlu diuji.</p></li>
+          <li><strong>PDSA</strong><p>Uji perbaikan, cek hasilnya, lalu tentukan langkah selanjutnya.</p></li>
+        </ol>
+      </section>
+      <section id="landing-access" class="landing-access">
+        <div class="landing-access-prompt">
+          <h2>Siap mulai dari satu target?</h2>
+          <div class="landing-access-actions">
+            <button type="button" class="btn landing-primary" data-auth="login">Mulai Perjalanan</button>
+            ${loginMethod === "password" ? '<button type="button" class="btn secondary" data-auth="signup">Daftar</button>' : ""}
+          </div>
+        </div>
+        <div id="landing-auth" class="login-panel" hidden></div>
+      </section>
+      <footer class="landing-footer">Runtut Lebih Baik</footer>
+    </div>`;
+  main.querySelectorAll("[data-auth]").forEach(button => {
+    button.onclick = () => {
+      if (button.dataset.auth === "signup") showPasswordLogin("", "signup");
+      else showLoginForm();
+    };
+  });
+  main.querySelector('a[href="#cara-kerja"]').onclick = event => {
+    event.preventDefault();
+    document.getElementById("cara-kerja").scrollIntoView();
+  };
+}
+
+function renderLogin(title, description, fields) {
+  if (!document.getElementById("landing-auth")) showLanding();
+  const panel = document.getElementById("landing-auth");
+  panel.hidden = false;
+  panel.innerHTML = `
+    <h2 id="login-title">${title}</h2>
+    <p id="login-description">${description}</p>
+    <form id="workspace-login" aria-labelledby="login-title">${fields}
+      <p id="workspace-login-status" role="status" aria-atomic="true"></p>
+    </form>`;
+  const form = document.getElementById("workspace-login");
+  form.elements.email.focus({ preventScroll: true });
+  panel.scrollIntoView({ block: "start" });
+  return form;
 }
 
 function showLogin(message = "", method = loginMethod) {
   loginMethod = method;
-  if (method === "password") {
+  showLanding();
+  if (message) showLoginForm(message);
+}
+
+function showLoginForm(message = "") {
+  if (loginMethod === "password") {
     showPasswordLogin(message);
     return;
   }
@@ -97,7 +158,7 @@ function showLogin(message = "", method = loginMethod) {
     code.required = active;
     code.value = "";
     recipient.textContent = active ? emailInput.value : "";
-    title.textContent = active ? "Cek email lo" : "Masuk ke Runtut";
+    title.textContent = active ? "Cek email kamu" : "Masuk ke Runtut";
     description.textContent = active
       ? "Masukkan kode enam angka dari kotak masuk. Cek folder spam bila perlu."
       : "Masukkan email yang terdaftar untuk menerima kode masuk.";
@@ -143,18 +204,21 @@ function showLogin(message = "", method = loginMethod) {
 function showPasswordLogin(message = "", step = "login", email = "") {
   const login = step === "login";
   const resetting = step === "reset";
+  const signingUp = step === "signup";
   const form = renderLogin(
-    login ? "Masuk ke Runtut" : resetting ? "Buat password baru" : "Atur password",
-    login ? "Masuk dengan email yang terdaftar dan password lo."
+    login ? "Masuk ke Runtut" : signingUp ? "Daftar akun" : resetting ? "Buat password baru" : "Atur password",
+    login ? "Masuk dengan email dan password akun kamu."
+      : signingUp ? "Pakai email dan password untuk daftar. Akses ke ruang kerja diberikan oleh pengelola."
       : resetting ? "Masukkan kode enam angka dari email, lalu buat password baru."
         : "Kami akan mengirim kode untuk mengatur password pertama atau memulihkan akun.",
     `<label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
      ${resetting ? '<label>Kode dari email <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>' : ""}
-     ${login || resetting ? `<label>${login ? "Password" : "Password baru"}
-       <input type="password" name="password" autocomplete="${login ? "current-password" : "new-password"}" ${resetting ? 'minlength="8" aria-describedby="password-hint"' : ""} maxlength="128" required>
-     </label>${resetting ? '<small id="password-hint">Minimal 8 karakter.</small>' : ""}` : ""}
-     <button type="submit" class="btn login-submit">${login ? "Masuk" : resetting ? "Simpan password" : "Kirim kode pemulihan"}</button>
-     <button type="button" class="login-text-button" id="password-switch">${login ? "Buat atau lupa password?" : "Kembali ke login"}</button>
+     ${login || resetting || signingUp ? `<label>${resetting ? "Password baru" : "Password"}
+       <input type="password" name="password" autocomplete="${login ? "current-password" : "new-password"}" ${resetting || signingUp ? 'minlength="8" aria-describedby="password-hint"' : ""} maxlength="128" required>
+     </label>${resetting || signingUp ? '<small id="password-hint">Minimal 8 karakter.</small>' : ""}` : ""}
+     <button type="submit" class="btn login-submit">${login ? "Masuk" : signingUp ? "Daftar" : resetting ? "Simpan password" : "Kirim kode pemulihan"}</button>
+     <button type="button" class="login-text-button" id="password-switch">${login ? "Buat atau lupa password?" : "Kembali ke halaman masuk"}</button>
+     ${login ? '<div class="login-signup-link">Belum punya akun? <button type="button" class="login-text-button" id="password-signup">Daftar</button></div>' : ""}
      ${resetting ? '<button type="button" class="login-text-button" id="password-resend">Minta kode baru</button>' : ""}`
   );
   const info = document.getElementById("workspace-login-status");
@@ -170,6 +234,8 @@ function showPasswordLogin(message = "", step = "login", email = "") {
     showPasswordLogin("", login ? "request" : "login", form.elements.email.value);
     document.getElementById("workspace-login").elements.email.focus();
   };
+  const signup = document.getElementById("password-signup");
+  if (signup) signup.onclick = () => showPasswordLogin("", "signup", form.elements.email.value);
   const resend = document.getElementById("password-resend");
   if (resend) resend.onclick = () => showPasswordLogin("", "request", form.elements.email.value);
   form.onsubmit = async event => {
@@ -178,13 +244,15 @@ function showPasswordLogin(message = "", step = "login", email = "") {
     const address = form.elements.email.value.trim();
     controls.forEach(control => { control.disabled = true; });
     info.textContent = "";
+    info.dataset.tone = "";
     button.textContent = "Memproses…";
     try {
       await requestWorkspace("POST", {
-        action: login ? "password-login" : resetting ? "reset-password" : "send-reset-code",
+        action: login ? "password-login" : signingUp ? "sign-up" : resetting ? "reset-password" : "send-reset-code",
         email: address, password: form.elements.password?.value, code: form.elements.code?.value,
       });
       if (login) await openWorkspace();
+      else if (signingUp) showPasswordLogin("Permintaan daftar diproses. Cek email jika diminta verifikasi, lalu hubungi pengelola untuk akses ruang kerja.", "login", address);
       else if (resetting) {
         showPasswordLogin("Password tersimpan. Masuk dengan password baru.", "login", address);
         document.getElementById("workspace-login").elements.password.focus();
@@ -250,7 +318,7 @@ async function runChange(change, { form = false } = {}) {
     if ([401, 403, 409].includes(error.status)) await openWorkspace();
     render();
     flash(error.status === 409
-      ? "Data terbaru dimuat. Perubahan lo belum disimpan. Buka ulang formulir untuk coba lagi."
+      ? "Data terbaru dimuat. Perubahan kamu belum tersimpan. Buka ulang formulir untuk coba lagi."
       : "Perubahan belum terkonfirmasi. Muat ulang data sebelum mencoba lagi.");
   } finally {
     working = false;
@@ -266,7 +334,7 @@ document.getElementById("workspace-logout").onclick = async () => {
   if (working) return;
   try {
     await requestWorkspace("DELETE");
-    showLogin("Lo sudah keluar.");
+    showLogin("Kamu sudah keluar.");
   } catch {
     flash("Koneksi terputus. Coba keluar lagi.");
   }

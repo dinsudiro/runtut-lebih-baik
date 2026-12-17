@@ -29,9 +29,9 @@ Kedua URL Neon harus berasal dari branch dan database yang sama. Gunakan URL HTT
 
 ## 3. Beri akses kepada PIC
 
-1. Buat akun PIC dari dashboard Neon **Auth → Users**, atau gunakan akun Neon Auth PIC yang sudah ada.
+1. PIC bisa pilih **Daftar** di Runtut dan memasukkan email serta password. Jika Neon meminta verifikasi, PIC mengikuti petunjuk dari email. Pengelola juga bisa membuat akun PIC dari dashboard Neon **Auth → Users**.
 2. Di Neon **Auth → Users**, cari akun berdasarkan email dan salin **User ID**. Di **Postgres database → Tables → public.runtut_members**, tambah baris dengan `user_id` tersebut. Isi `role` dengan `editor` untuk **Editor** atau `viewer` untuk **Hanya lihat**.
-3. Minta PIC membuka Runtut dan memilih **Buat atau lupa password?** untuk mengatur password pertama lewat kode pemulihan email. Setelah itu PIC masuk dengan email dan password. Untuk mengubah izin, edit kolom `role`. Untuk mencabut akses, hapus baris PIC dari `runtut_members`.
+3. PIC masuk dengan email dan password. Jika akun dibuat oleh pengelola atau sebelumnya memakai OTP, PIC bisa memilih **Buat atau lupa password?** untuk mengatur password pertama lewat kode pemulihan email. Untuk mengubah izin, edit kolom `role`. Untuk mencabut akses, hapus baris PIC dari `runtut_members`.
 
 Jika User ID sulit ditemukan di dashboard, cari dari **SQL Editor**. Ganti alamat contoh dengan email PIC.
 

@@ -140,6 +140,26 @@ async function login(client, input) {
   const email = typeof input.email === "string" ? input.email.trim() : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply(400, { error: "Masukkan email yang valid." });
   if (client.kind === "neon") {
+    if (input.action === "sign-up") {
+      const password = input.password;
+      if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+        return reply(400, { error: "Buat password 8–128 karakter." });
+      }
+      const response = await authNeon(client, "/sign-up/email", {
+        body: { email, password, name: "Pengguna Runtut", callbackURL: client.appOrigin + "/" },
+      });
+      if (response.status === 429) return reply(429, { error: "Tunggu sebentar sebelum mencoba daftar lagi." });
+      if (response.status >= 500 || [403, 404].includes(response.status)) {
+        return reply(503, { error: "Pendaftaran sedang bermasalah. Coba lagi nanti." });
+      }
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        const existing = ["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"].includes(result?.code);
+        if (!existing) return reply(400, { error: "Email atau password belum bisa dipakai. Periksa lalu coba lagi." });
+      }
+      // A new account must be approved by the workspace owner before it gets a workspace session.
+      return reply(200, { ok: true });
+    }
     if (input.action === "send-reset-code") {
       let result = await authNeon(client, "/email-otp/request-password-reset", { body: { email } });
       if (result.status === 404) result = await authNeon(client, "/forget-password/email-otp", { body: { email } });
@@ -165,6 +185,9 @@ async function login(client, input) {
       const response = await authNeon(client, "/sign-in/email", { body: { email, password, rememberMe: false } });
       if (response.status === 429) return reply(429, { error: "Terlalu banyak percobaan. Tunggu sebentar." });
       if (response.status >= 500 || response.status === 404) return reply(503, { error: "Login sedang terganggu." });
+      if (response.status === 403 && (await response.json().catch(() => ({})))?.code === "EMAIL_NOT_VERIFIED") {
+        return reply(403, { error: "Cek email untuk verifikasi akun, lalu coba masuk lagi." });
+      }
       if (!response.ok) return reply(401, { error: "Email atau password salah." });
       return await finishLogin(client, response);
     }
@@ -193,7 +216,7 @@ async function finishLogin(client, response) {
   if (session.error) return reply(session.error, { error: "Sesi tidak dapat dibuka." });
   const membership = await getRole(client, session.token);
   if (membership.error === 403 && client.kind === "neon") {
-    return reply(403, { error: "Email sudah terverifikasi. Minta pengelola memberi akses Runtut, lalu masuk lagi." });
+    return reply(403, { error: "Akun kamu belum punya akses ruang kerja. Minta pengelola menambahkan email kamu." });
   }
   if (membership.error) return reply(membership.error, { error: "Akun belum mendapat akses ruang kerja." });
   return reply(200, { ok: true }, cookie(client.cookieName, session.credential, session.expires));
