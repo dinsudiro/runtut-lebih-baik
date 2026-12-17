@@ -605,8 +605,23 @@ function pageRootPriority(){
 }
 function pageSources(){
  const items=state.sources;
- return heading("Lampiran","",action("Tambah lampiran","new-source")+helpInfo("Cara pakai lampiran","Simpan judul dan link sekali. Cari judulnya saat butuh bukti di Analisis atau PDSA."))
- +card("Daftar sumber",'<div id="source-register">'+sourceRows(items)+'</div>','<div class="filters"><input type="search" id="source-filter" placeholder="Cari judul sumber" aria-label="Cari judul sumber"></div>');
+ return card("Lampiran",'<div id="source-register">'+sourceRows(items)+'</div>',
+   '<div class="actions"><div class="filters"><input type="search" id="source-filter" placeholder="Cari judul lampiran" aria-label="Cari judul lampiran"></div>'+
+   action("Tambah lampiran","new-source")+helpInfo("Cara pakai lampiran","Simpan judul dan link sekali. Cari judulnya saat butuh bukti di Analisis atau PDSA.")+'</div>');
+}
+function pageAccount(attachments){
+ const links=[["#saya","Data saya",!attachments],["#saya/lampiran","Lampiran",attachments]];
+ const nav='<nav class="account-tabs" aria-label="Menu Saya">'+links.map(([url,label,active])=>
+   '<a class="btn '+(active?"soft":"secondary")+'" href="'+url+'"'+(active?' aria-current="page"':'')+'>'+label+'</a>').join("")+'</nav>';
+ const profile='<form id="account-profile" class="account-profile">'+
+   '<fieldset disabled>'+field("Nama","display_name",'autocomplete="name" maxlength="100"')+
+   field("Jabatan","job_title",'autocomplete="organization-title" maxlength="100"')+
+   field("Direktorat","directorate",'maxlength="100"')+
+   '<button class="btn" type="submit">Simpan</button></fieldset>'+
+   '<p class="meta" role="status" aria-atomic="true"></p><button class="btn secondary" type="button" data-profile-retry hidden>Coba lagi</button></form>';
+ return heading("Saya","")+'<div class="account-toolbar">'+nav+
+   '<button class="btn secondary" type="button" data-sign-out>Keluar</button></div>'+
+   (attachments?pageSources():card("Data saya",profile));
 }
 function sourceRows(items){return table(["Judul dokumen","Link dokumen","Catatan","Aksi"],items.map(x=>[
  '<strong>'+esc(x.title)+'</strong>',sourceUrl(x.url)?'<a class="text-link" href="'+esc(sourceUrl(x.url))+'" target="_blank" rel="noopener noreferrer">Buka link</a>':pill("Belum ada link","neutral"),esc(x.notes||"—"),action("Edit","edit-source",x.id,"secondary")
@@ -1073,15 +1088,15 @@ function render(){
  const parts=location.hash.slice(1).split("/"), page=parts[0]==="workspace"?"target":parts[0]||"target";
  const p=project(parts[1]), item=problem(parts[1]), target=targetById(parts[1]), root=rootById(parts[1]), point=page==="poin"?assessmentById(parts[1]):null;
  const stage=stages.some(([id])=>id===parts[2])?parts[2]:p?.stage;
- const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["sumber","Lampiran"]];
+ const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["saya","Saya"]];
  const selected=["siklus","proyek"].includes(page)?"proyek":
-   ["akar","poin","masalah"].includes(page)?"target":page;
+   ["akar","poin","masalah"].includes(page)?"target":page==="sumber"?"saya":page;
  document.getElementById("nav").innerHTML=navs.map(([id,label])=>'<a href="#'+id+'" '+(selected===id?'aria-current="page"':'')+'><span class="nav-icon '+id+'" aria-hidden="true"></span>'+label+'</a>').join("");
  const projectTarget=p&&targetForProject(p);
  main.innerHTML=page==="target"?(target?pageTarget(target,parts[2],parts[3],parts[4]):pageTargets(Object.hasOwn(targetViews,parts[1])?parts[1]:"active")):
   page==="akar"?(root?pageTarget(targetById(root.targetId),"analisis",root.id):pageTargets()):
   page==="poin"&&point?.fishboneId?pageFishPoint(point):
-  page==="sumber"?pageSources():page==="masalah"?(item?pageIssue(item):pageIssues()):page==="prioritas"?pageRootPriority():
+  page==="saya"||page==="sumber"?pageAccount(page==="sumber"||parts[1]==="lampiran"):page==="masalah"?(item?pageIssue(item):pageIssues()):page==="prioritas"?pageRootPriority():
   page==="siklus"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",stage,parts[3]):pageCycle(p,stage,parts[3])):
   page==="proyek"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",p.stage):pageProject(p)):pageProjects();
  const title=main.querySelector(".head h1");
@@ -1094,6 +1109,8 @@ function render(){
    if(!group.childElementCount)group.remove();
    if(!section.childElementCount)section.remove();
  }else header.replaceChildren();
+ const profile=main.querySelector("#account-profile");
+ if(profile)void loadProfile(profile);
 }
 function field(label,key,attributes=""){return '<label>'+esc(label)+'<input name="'+key+'" '+attributes+'></label>';}
 function inputSelect(label,key,choices,required=true){return '<label>'+esc(label)+'<select name="'+key+'"'+(required?" required":"")+'>'+choices.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join("")+'</select></label>';}
@@ -1331,7 +1348,12 @@ function applyFilters(){
  const unit=document.getElementById("unit-filter").value,status=document.getElementById("status-filter").value;
  list.innerHTML=renderProjectRows(state.projects.filter(p=>(p.title+" "+p.owner).toLowerCase().includes(term)&&(!unit||p.unit===unit)&&(!status||p.status===status)));
 }
-main.addEventListener("click",event=>{const trigger=event.target.closest("button[data-cmd]");
+main.addEventListener("click",event=>{
+ const signOutButton=event.target.closest("button[data-sign-out]");
+ if(signOutButton){void signOut(signOutButton);return;}
+ const retry=event.target.closest("button[data-profile-retry]");
+ if(retry){void loadProfile(retry.form);return;}
+ const trigger=event.target.closest("button[data-cmd]");
  if(trigger){
    const command=trigger.dataset.cmd;
    if(canEdit()||["target-attachment","edit-fish-point","open-fish-points"].includes(command)){

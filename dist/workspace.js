@@ -1,8 +1,8 @@
 const apiPath = "/api/runtut";
-const sessionBar = document.getElementById("workspace-session");
+const profilePath = apiPath + "?view=profile";
 
-async function requestWorkspace(method = "GET", body) {
-  const response = await fetch(apiPath, {
+async function requestWorkspace(method = "GET", body, path = apiPath) {
+  const response = await fetch(path, {
     method,
     credentials: "same-origin",
     cache: "no-store",
@@ -22,7 +22,6 @@ function resetWorkspace() {
   access = null;
   revision = 0;
   state = emptyWorkspace();
-  sessionBar.hidden = true;
   document.getElementById("nav").replaceChildren();
   document.getElementById("crumbs").replaceChildren();
   document.title = "Runtut Lebih Baik";
@@ -316,8 +315,6 @@ async function openWorkspace() {
     applyWorkspace(payload);
     loginMethod = payload.loginMethod ?? loginMethod;
     delete main.dataset.login;
-    document.getElementById("access-label").textContent = canEdit() ? "Editor" : "Hanya lihat";
-    sessionBar.hidden = false;
     render();
   } catch (error) {
     showLogin(error.status === 401 ? "" : (error.status ? error.message : "Koneksi terputus. Coba lagi."), error.loginMethod);
@@ -331,7 +328,6 @@ async function runChange(change, { form = false } = {}) {
   working = true;
   pendingNotice = "";
   main.inert = true;
-  sessionBar.inert = true;
   const submit = dialog.querySelector('[type="submit"]');
   if (submit) submit.disabled = true;
   try {
@@ -362,23 +358,64 @@ async function runChange(change, { form = false } = {}) {
     render();
     flash(error.status === 409
       ? "Data terbaru dimuat. Perubahan kamu belum tersimpan. Buka ulang formulir untuk coba lagi."
-      : "Perubahan belum terkonfirmasi. Muat ulang data sebelum mencoba lagi.");
+      : "Perubahan belum terkonfirmasi. Muat ulang halaman sebelum mencoba lagi.");
   } finally {
     working = false;
     pendingNotice = null;
     main.inert = false;
-    sessionBar.inert = false;
     if (submit) submit.disabled = false;
   }
 }
 
-document.getElementById("workspace-refresh").onclick = () => { if (!working) void openWorkspace(); };
-document.getElementById("workspace-logout").onclick = async () => {
+async function signOut(button) {
   if (working) return;
+  working = button.disabled = true;
   try {
     await requestWorkspace("DELETE");
     showLogin("Kamu sudah keluar.");
   } catch {
     flash("Koneksi terputus. Coba keluar lagi.");
+  } finally {
+    working = button.disabled = false;
   }
-};
+}
+
+async function loadProfile(form) {
+  const status = form.querySelector("[role=status]");
+  const fields = form.querySelector("fieldset");
+  const submit = form.querySelector('[type="submit"]');
+  const retry = form.querySelector('[type="button"]');
+  retry.hidden = true;
+  fields.disabled = true;
+  status.textContent = "Memuat data kamu…";
+  const fill = profile => {
+    for (const input of fields.querySelectorAll("input")) input.value = profile[input.name] ?? "";
+  };
+  try {
+    const { profile } = await requestWorkspace("GET", undefined, profilePath);
+    if (!form.isConnected) return;
+    fill(profile);
+    fields.disabled = false;
+    status.textContent = "";
+  } catch {
+    status.textContent = "Data kamu belum bisa dibuka.";
+    retry.hidden = false;
+    return;
+  }
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (working || submit.disabled || !form.reportValidity()) return;
+    const data = Object.fromEntries(new FormData(form));
+    working = fields.disabled = true;
+    status.textContent = "Menyimpan…";
+    try {
+      const { profile } = await requestWorkspace("PUT", data, profilePath);
+      fill(profile);
+      status.textContent = "Data kamu sudah tersimpan.";
+    } catch (error) {
+      status.textContent = error.status === 401 ? "Sesi habis. Masuk lagi untuk menyimpan." : "Belum tersimpan. Coba lagi.";
+    } finally {
+      working = fields.disabled = false;
+    }
+  };
+}

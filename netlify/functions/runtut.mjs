@@ -235,6 +235,39 @@ async function finishLogin(client, response) {
   return reply(200, { ok: true }, cookie(client.cookieName, session.credential, session.expires));
 }
 
+const profileFields = ["display_name", "job_title", "directorate"];
+
+function profileData(row) {
+  return Object.fromEntries(profileFields.map(key => [key, row[key]]));
+}
+
+async function profileRequest(request, client, token) {
+  const url = client.dataUrl + "/runtut_members?select=user_id," + profileFields.join(",");
+  let changes;
+  if (request.method === "PUT") {
+    const input = await readJson(request);
+    if (!input || !profileFields.every(key => typeof input[key] === "string" && input[key].trim().length <= 100)) {
+      return reply(400, { error: "Isi tiap kolom dengan maksimal 100 karakter." });
+    }
+    changes = Object.fromEntries(profileFields.map(key => [key, input[key].trim()]));
+  }
+  const current = await upstream(url + "&limit=2", client, { token });
+  if (!current.ok) return reply(503, { error: "Data diri belum bisa dibuka. Coba lagi." });
+  const rows = await current.json();
+  if (rows.length !== 1 || typeof rows[0].user_id !== "string") {
+    return reply(403, { error: "Akses data diri tidak tersedia." });
+  }
+  if (!changes) return reply(200, { profile: profileData(rows[0]) });
+  const saved = await upstream(url + "&user_id=eq." + encodeURIComponent(rows[0].user_id), client, {
+    token, method: "PATCH", body: JSON.stringify(changes), headers: { Prefer: "return=representation" },
+  });
+  if (!saved.ok) return reply(503, { error: "Data diri belum tersimpan. Coba lagi." });
+  const updated = await saved.json();
+  return updated.length === 1
+    ? reply(200, { profile: profileData(updated[0]) })
+    : reply(403, { error: "Akses data diri tidak tersedia." });
+}
+
 export default async function handler(request) {
   try {
     const method = request.method;
@@ -265,6 +298,9 @@ export default async function handler(request) {
     });
     const membership = await getRole(client, token);
     if (membership.error) return reply(membership.error, { error: "Akses ruang kerja tidak tersedia.", loginMethod });
+    if (new URL(request.url).searchParams.get("view") === "profile") {
+      return await profileRequest(request, client, token);
+    }
     let path = client.dataUrl + "/runtut_workspace?id=eq.1&select=state,revision";
     let options = { token };
     if (method === "PUT") {

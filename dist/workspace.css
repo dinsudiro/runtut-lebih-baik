@@ -1,7 +1,17 @@
-.workspace-session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; }
-.workspace-session[hidden], .landing [hidden] { display: none; }
-.workspace-session > span { flex: 1 1 auto; font-size: .88rem; }
-.workspace-session .btn { min-height: 36px; }
+.landing [hidden] { display: none; }
+.nav-icon.saya::before { inset: 1px 5px 9px; border-radius: 50%; }
+.nav-icon.saya::after { inset: 10px 2px 1px; border-radius: 7px 7px 3px 3px; }
+.account-toolbar, .account-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.account-toolbar { justify-content: space-between; margin-bottom: 16px; }
+.account-toolbar .btn { min-height: 44px; }
+.account-profile { width: min(100%, 510px); padding: 16px; }
+.account-profile fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.account-profile label { display: grid; gap: 5px; font-size: .92rem; font-weight: 650; }
+.account-profile input { width: 100%; min-height: 44px; font-size: 1rem; }
+.account-profile fieldset .btn { justify-self: start; min-height: 44px; }
+.account-profile [role=status]:not(:empty) { margin-top: 10px; }
+.account-profile [data-profile-retry]:not([hidden]) { margin-top: 8px; }
+.account-profile [hidden] { display: none; }
 .shell:has(#main[data-login]) { display: block; max-width: none; min-height: 100dvh; padding: 0; }
 .shell:has(#main[data-login]) > aside,
 .shell:has(#main[data-login]) .top { display: none; }

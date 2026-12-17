@@ -12,8 +12,8 @@ const blank = { next: 1, targets: [], projects: [], sources: [], roots: [], prob
 const appCookie = "__Host-runtut-neon";
 const upstreamCookie = "__Secure-neon-auth.session_token";
 
-function request(method, { cookie = "", origin = site, body } = {}) {
-  return new Request(site + "/api/runtut", {
+function request(method, { cookie = "", origin = site, body, query = "" } = {}) {
+  return new Request(site + "/api/runtut" + query, {
     method,
     headers: {
       ...(cookie ? { Cookie: cookie } : {}),
@@ -47,6 +47,31 @@ test("Neon config permits paired cloud endpoints only", () => {
   }
   assert.throws(() => neonConfig({ NEON_AUTH_URL: auth + "#token", NEON_DATA_API_URL: data }));
   assert.equal(neonSessionCookie(new Headers({ "Set-Cookie": "other=abc; Secure" })), "");
+});
+
+test("members can update personal fields without changing workspace roles", async () => {
+  let row = { user_id: "pic", display_name: "", job_title: "", directorate: "" };
+  const query = "?view=profile";
+  const cookie = appCookie + "=" + session;
+  await withNeon((url, options) => {
+    if (url === auth + "/get-session") return Response.json({}, { headers: { "set-auth-jwt": jwt } });
+    if (url.includes("select=role")) return Response.json([{ role: "viewer" }]);
+    if (options.method === "PATCH") {
+      assert.equal(new URL(url).searchParams.get("user_id"), "eq.pic");
+      assert.deepEqual(JSON.parse(options.body), { display_name: "Nama Uji", job_title: "PIC", directorate: "Mutu" });
+      row = { ...row, ...JSON.parse(options.body) };
+    }
+    return Response.json([row]);
+  }, async () => {
+    assert.equal((await api(request("GET", { query }))).status, 401);
+    const read = await api(request("GET", { query, cookie }));
+    assert.deepEqual(await read.json(), { profile: { display_name: "", job_title: "", directorate: "" } });
+    const saved = await api(request("PUT", { query, cookie, body: {
+      display_name: " Nama Uji ", job_title: "PIC", directorate: "Mutu", role: "editor", user_id: "other",
+    } }));
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), { profile: { display_name: "Nama Uji", job_title: "PIC", directorate: "Mutu" } });
+  });
 });
 
 test("Neon verifies OTP, forwards only the genuine session cookie, and keeps both tokens out of JSON", async () => {
