@@ -45,16 +45,12 @@ function showLanding() {
       <section class="landing-hero" aria-labelledby="landing-title">
         <div class="landing-hero-copy">
           <p class="landing-category">Ruang kerja PDSA</p>
-          <h1 id="landing-title">Target meleset.<br>Mulai benahinya dari sini.</h1>
+          <h1 id="landing-title">Target meleset.<br><span>Mulai benahinya dari sini.</span></h1>
           <p>Temukan penyebabnya, uji satu perbaikan, dan lihat hasilnya. Target, PIC, dan bukti ada di satu tempat.</p>
           <button type="button" class="btn landing-primary" data-auth="login">Mulai Perjalanan <span aria-hidden="true">↗</span></button>
         </div>
-        <div class="landing-preview" aria-label="Contoh tampilan pemantauan target">
-          <div class="preview-top"><span>Contoh target</span><span>Study</span></div>
-          <div class="preview-name">Kunjungan poliklinik</div>
-          <div class="preview-value">84 <span>/ 100 kunjungan</span></div>
-          <div class="preview-progress" role="progressbar" aria-label="Contoh capaian target" aria-valuenow="84"><span></span></div>
-          <div class="preview-details"><span>PIC · Koordinator Poli</span><span>Periode · November</span></div>
+        <div class="landing-hero-art" aria-hidden="true">
+          <img src="landing-ribbon.webp" alt="" width="1200" height="555" fetchpriority="high">
         </div>
       </section>
       <section class="landing-section" aria-labelledby="masalah-title">
@@ -66,12 +62,21 @@ function showLanding() {
         </div>
       </section>
       <section class="landing-section landing-steps" id="cara-kerja" aria-labelledby="langkah-title">
-        <h2 id="langkah-title">Satu alur, dari masalah sampai tindak lanjut</h2>
-        <ol>
-          <li><strong>Target</strong><p>Catat angka yang ingin dicapai dan selisihnya.</p></li>
-          <li><strong>Analisis</strong><p>Petakan dan pilih penyebab yang perlu diuji.</p></li>
-          <li><strong>PDSA</strong><p>Uji perbaikan, cek hasilnya, lalu tentukan langkah selanjutnya.</p></li>
-        </ol>
+        <div class="landing-steps-copy">
+          <h2 id="langkah-title">Satu alur, dari masalah sampai tindak lanjut</h2>
+          <ol>
+            <li><strong>Target</strong><p>Catat angka yang ingin dicapai dan selisihnya.</p></li>
+            <li><strong>Analisis</strong><p>Petakan dan pilih penyebab yang perlu diuji.</p></li>
+            <li><strong>PDSA</strong><p>Uji perbaikan, cek hasilnya, lalu tentukan langkah selanjutnya.</p></li>
+          </ol>
+        </div>
+        <div class="landing-preview" aria-label="Contoh tampilan pemantauan target">
+          <div class="preview-top"><span>Contoh target</span><span>Study</span></div>
+          <div class="preview-name">Kunjungan poliklinik</div>
+          <div class="preview-value">84 <span>/ 100 kunjungan</span></div>
+          <div class="preview-progress" role="progressbar" aria-label="Contoh capaian target" aria-valuenow="84"><span></span></div>
+          <div class="preview-details"><span>PIC · Koordinator Poli</span><span>Periode · November</span></div>
+        </div>
       </section>
       <section id="landing-access" class="landing-access">
         <div class="landing-access-prompt">
