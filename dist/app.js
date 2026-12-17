@@ -983,9 +983,15 @@ function pageCycle(p,stage,cycleNumber){
  return heading(stageName(stage)+" · "+p.title,"",routeButton("Proyek","#proyek","secondary")+routeButton("Info siklus",projectUrl(p),"secondary"))
    +cycleContent(p,stage,cycleNumber)+cycleHistory(p,cycleNumber);
 }
-function pptButton(p, number){
- return '<button type="button" class="btn secondary" data-cycle-ppt="'+esc(p.id)+
-   '" data-cycle-number="'+esc(number??"")+'">Unduh PowerPoint</button>';
+function targetAnalysisSnapshot(target){
+ return target?targetRoots(target).map(root=>{
+   const common={title:codedName(root.code,root.title),method:root.method,sourceId:root.sourceId};
+   if(isFishbone(root)){
+     return {...common,branches:fishboneOptions.map(name=>({name,points:root.points.filter(point=>point.branch===name)
+       .map(point=>({title:codedName(point.code,point.title),score:rootScore(point),priority:rootPriority(point),sourceId:point.sourceId}))}))};
+   }
+   return {...common,steps:root.steps??[],note:root.note,score:rootScore(root),priority:rootPriority(root)};
+ }):[];
 }
 function cycleDeckData(project, requestedNumber){
  const archived=requestedNumber?project.archives.find(item=>item.number===Number(requestedNumber)):null;
@@ -995,7 +1001,9 @@ function cycleDeckData(project, requestedNumber){
  const target=targetForProject(project), number=archived?.number??project.archives.length+1;
  const goal=cycleGoal(p), result=latest(p), actual=result?.value??archived?.result;
  const points=sorted(p,"outcome").map(u=>({label:shortDate(u.date),value:u.value})).filter(u=>Number.isFinite(u.value));
- const issue=archived?"":target?.problem;
+ const issue=archived?.problem??target?.problem;
+ const analysis=archived?.analysis??targetAnalysisSnapshot(target);
+ const analysisNote=archived&&!archived.analysis?"Analisis target saat ekspor. Riwayat ini belum menyimpan salinan analisis.":"";
  const plan=ideas(p).map(i=>({title:codedName(i.code,i.title),lines:[
    ["Dugaan penyebab",codedName(i.causeCode,i.cause)],["Ukuran keberhasilan",i.measure],
    ["Target ide",Number.isFinite(i.target)?"≥"+n(i.target)+"%":""],["PIC",i.pic],
@@ -1023,24 +1031,74 @@ function cycleDeckData(project, requestedNumber){
    ["Jadwal pemantauan",standard?.frequency],["Kapan perlu dicek lagi",standard?.trigger],
    ["Status keputusan",standard||archived?"":"Belum ada keputusan akhir siklus."],
  ];
- const sourceIds=new Set([...(archived?[]:[p.sourceId,target?.sourceId]),...p.activities.map(a=>a.sourceId),...p.updates.map(u=>u.sourceId)].filter(Boolean));
+ const analysisSources=analysis.flatMap(root=>[root.sourceId,...(root.branches??[]).flatMap(branch=>branch.points.map(point=>point.sourceId))]);
+ const sourceIds=new Set([...(archived?[]:[p.sourceId,target?.sourceId]),...analysisSources,...p.activities.map(a=>a.sourceId),...p.updates.map(u=>u.sourceId)].filter(Boolean));
  const sources=[...sourceIds].map(sourceById).filter(Boolean).map(s=>({title:s.title,lines:[["Link",sourceUrl(s.url)],["Catatan",s.notes]]}));
  const date=result?.date??archived?.resultDate;
  return {title:p.title,unit:p.unit,owner:p.owner,cycle:cycleLabel(number),period:periodLabel(p.period),
-   status:archived&&!archived.ideas?"Riwayat ringkas":p.status,problem:issue,baseline:p.baseline,
+   status:archived&&!archived.ideas?"Riwayat ringkas":p.status,problem:issue,analysis,analysisNote,baseline:p.baseline,
    baselinePeriod:p.baselinePeriod?periodLabel(p.baselinePeriod):"",goal,actual,actualDate:date?shortDate(date,true):"",
    resultLabel,points,plan,activities,study,nextTitle,next,decisions,sources};
 }
-async function exportCyclePpt(button){
- const p=project(button.dataset.cyclePpt);
- if(!access||!p||button.disabled)return;
+function pageDownloads(){
+ if(!state.targets.length)return heading("Unduh","")+card("PowerPoint",'<p class="pad">Belum ada target yang bisa diunduh.</p>');
+ const targets=state.targets.map(t=>[t.id,t.title+" · "+periodLabel(t.period)+(t.archived?" · Arsip":"")]);
+ return heading("Unduh","")+card("PowerPoint PDSA",'<form id="download-form" class="form-body download-form">'+
+   inputSelect("Cakupan","scope",[["one","Satu target"],["all","Semua target"]])+
+   '<div id="download-target">'+inputSelect("Target","target",targets)+'</div>'+
+   '<div id="download-cycle"></div><p class="meta" id="download-note"></p>'+
+   '<button class="btn" type="submit">Unduh PowerPoint</button></form>');
+}
+function setupDownloads(form){
+ const scope=form.elements.scope;
+ const target=form.elements.target;
+ const cycle=document.getElementById("download-cycle");
+ const note=document.getElementById("download-note");
+ function sync(){
+   const all=scope.value==="all";
+   document.getElementById("download-target").hidden=target.disabled=all;
+   const p=all?null:project(targetById(target.value)?.project);
+   cycle.innerHTML=p?inputSelect("Siklus","cycle",[
+     ["all","Semua siklus"],["active",cycleLabel(p.archives.length+1)+" · "+periodLabel(p.period)],
+     ...p.archives.map(a=>[String(a.number),cycleLabel(a.number)+" · "+periodLabel(a.period)]),
+   ]):"";
+   note.textContent=all?"Satu file berisi semua target, termasuk arsip, dan siklus yang tercatat.":
+     p?"File berisi analisis dan tahap PDSA dari pilihan kamu.":"Target ini belum punya siklus. File berisi ringkasan dan analisis yang sudah dicatat.";
+ }
+ scope.onchange=target.onchange=sync;
+ form.onsubmit=event=>{
+   event.preventDefault();
+   void exportTargetPpt(form);
+ };
+ sync();
+}
+function targetDeckData(target, choice){
+ const p=project(target.project);
+ if(!p){
+   const analysis=targetAnalysisSnapshot(target);
+   const sourceIds=new Set([target.sourceId,...analysis.flatMap(root=>[root.sourceId,...(root.branches??[]).flatMap(branch=>branch.points.map(point=>point.sourceId))])]);
+   return [{title:target.title,unit:target.unit,owner:target.owner,cycle:"Target",period:periodLabel(target.period),
+     status:"PDSA belum dimulai",hasCycle:false,problem:target.problem,analysis,baseline:target.actual,goal:target.target,
+     actual:targetPerformance(target).actual,actualDate:"Periode target",sources:[...sourceIds].map(sourceById).filter(Boolean)
+       .map(s=>({title:s.title,lines:[["Link",sourceUrl(s.url)],["Catatan",s.notes]]}))}];
+ }
+ const numbers=choice==="all"?[...p.archives.map(a=>a.number).sort((a,b)=>a-b),""]:
+   [choice==="active"?"":choice];
+ return numbers.map(number=>cycleDeckData(p,number)).filter(Boolean);
+}
+async function exportTargetPpt(form){
+ const button=form.querySelector('[type="submit"]');
+ if(!access||button.disabled)return;
+ const all=form.elements.scope.value==="all";
+ const targets=all?state.targets:[targetById(form.elements.target.value)].filter(Boolean);
+ const choice=all?"all":form.elements.cycle?.value??"all";
  button.disabled=true;
  button.textContent="Menyiapkan PowerPoint…";
  try{
-   const data=cycleDeckData(p,button.dataset.cycleNumber);
-   if(!data){flash("Siklus tidak ditemukan.");return;}
+   const reports=targets.flatMap(t=>targetDeckData(t,choice));
+   if(!reports.length){flash("Belum ada data yang bisa diunduh.");return;}
    const exporter=await import("./cycle-ppt.mjs");
-   await exporter.downloadCycleDeck(data);
+   await exporter.downloadCycleDeck(reports,all?"Semua target":targets[0].title,targets.length);
    flash("PowerPoint siap diunduh.");
  }catch{
    flash("PowerPoint belum bisa dibuat. Coba unduh lagi.");
@@ -1056,13 +1114,13 @@ function cycleContent(project,stage,cycleNumber){
  if(archived&&!archived.ideas)return card("Ringkasan "+cycleLabel(archived.number),'<div class="pad">'+dlist([
    ["Periode",periodLabel(archived.period)],["Hasil / target",(archived.result??"—")+" / "+archived.goal],
    ["Yang dipelajari",archived.summary||"—"]
- ])+'<p class="meta score-detail">Riwayat ini tersimpan sebagai ringkasan.</p></div>',currentLink+pptButton(project,archived.number));
+ ])+'<p class="meta score-detail">Riwayat ini tersimpan sebagai ringkasan.</p></div>',currentLink);
  const p=archived?{...project,...archived,customIdeas:archived.ideas,status:"Selesai",standardization:null}:project;
  const u=latest(p), label=stages.find(([key])=>key===stage)[2];
  const tabs='<nav class="cycle-tabs" aria-label="Tahap PDSA">'+stages.map(([id,name])=>'<a href="'+cycleUrl(project,id,archived?.number)+'" data-stage="'+id+'" '+(stage===id?'aria-current="page"':'')+'>'+name+'</a>').join("")+'</nav>';
  const headerAction=archived?currentLink:!targetForProject(p)||p.status==="Selesai"?"":stage==="study"?action("Catat hasil Study","new-update",p.id):stage==="do"?action("Catat pelaksanaan","new-do",p.id):stage==="plan"?action("Tambah ide uji","new-idea",p.id):"";
  const number=archived?.number??(p.archives.length+1);
- return '<div class="section-toolbar"><div class="meta">'+esc(cycleLabel(number))+' · '+esc(periodLabel(p.period))+' · '+esc(p.owner)+(archived?" · Riwayat":"")+'</div><div class="actions">'+tabs+headerAction+pptButton(project,archived?.number)+helpInfo("Tahap "+stageName(stage),label)+'</div></div>'
+ return '<div class="section-toolbar"><div class="meta">'+esc(cycleLabel(number))+' · '+esc(periodLabel(p.period))+' · '+esc(p.owner)+(archived?" · Riwayat":"")+'</div><div class="actions">'+tabs+headerAction+helpInfo("Tahap "+stageName(stage),label)+'</div></div>'
  +({plan:pagePlan,do:pageDo,study:pageStudy,act:pageAct}[stage])(p,u,!!archived);
 }
 function pagePlan(p){
@@ -1155,7 +1213,7 @@ function render(){
  const parts=location.hash.slice(1).split("/"), page=parts[0]==="workspace"?"target":parts[0]||"target";
  const p=project(parts[1]), item=problem(parts[1]), target=targetById(parts[1]), root=rootById(parts[1]), point=page==="poin"?assessmentById(parts[1]):null;
  const stage=stages.some(([id])=>id===parts[2])?parts[2]:p?.stage;
- const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["saya","Saya"]];
+ const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["unduh","Unduh"],["saya","Saya"]];
  const selected=["siklus","proyek"].includes(page)?"proyek":
    ["akar","poin","masalah"].includes(page)?"target":page==="sumber"?"saya":page;
  document.getElementById("nav").innerHTML=navs.map(([id,label])=>'<a href="#'+id+'" '+(selected===id?'aria-current="page"':'')+'><span class="nav-icon '+id+'" aria-hidden="true"></span>'+label+'</a>').join("");
@@ -1163,7 +1221,7 @@ function render(){
  main.innerHTML=page==="target"?(target?pageTarget(target,parts[2],parts[3],parts[4]):pageTargets(Object.hasOwn(targetViews,parts[1])?parts[1]:"active")):
   page==="akar"?(root?pageTarget(targetById(root.targetId),"analisis",root.id):pageTargets()):
   page==="poin"&&point?.fishboneId?pageFishPoint(point):
-  page==="saya"||page==="sumber"?pageAccount(page==="sumber"||parts[1]==="lampiran"):page==="masalah"?(item?pageIssue(item):pageIssues()):page==="prioritas"?pageRootPriority():
+  page==="unduh"?pageDownloads():page==="saya"||page==="sumber"?pageAccount(page==="sumber"||parts[1]==="lampiran"):page==="masalah"?(item?pageIssue(item):pageIssues()):page==="prioritas"?pageRootPriority():
   page==="siklus"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",stage,parts[3]):pageCycle(p,stage,parts[3])):
   page==="proyek"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",p.stage):pageProject(p)):pageProjects();
  const title=main.querySelector(".head h1");
@@ -1178,6 +1236,8 @@ function render(){
  }else header.replaceChildren();
  const profile=main.querySelector("#account-profile");
  if(profile)void loadProfile(profile);
+ const download=main.querySelector("#download-form");
+ if(download)setupDownloads(download);
 }
 function field(label,key,attributes=""){return '<label>'+esc(label)+'<input name="'+key+'" '+attributes+'></label>';}
 function inputSelect(label,key,choices,required=true){return '<label>'+esc(label)+'<select name="'+key+'"'+(required?" required":"")+'>'+choices.map(([v,t])=>'<option value="'+esc(v)+'">'+esc(t)+'</option>').join("")+'</select></label>';}
@@ -1357,6 +1417,7 @@ function nextCycle(p){
    }));
    const archive={
      number,period:p.period,goal:cycleGoal(p),baseline:p.baseline,baselinePeriod:p.baselinePeriod??"2026-11",
+     problem:t.problem,analysis:targetAnalysisSnapshot(t),
      result:result.value,resultDate:result.date,resultUpdatedOn:result.updatedOn,summary,
      ideas:clone(previousIdeas),activities:clone(p.activities),updates:clone(p.updates),decisions:clone(p.decisions)
    };
@@ -1416,8 +1477,6 @@ function applyFilters(){
  list.innerHTML=renderProjectRows(state.projects.filter(p=>(p.title+" "+p.owner).toLowerCase().includes(term)&&(!unit||p.unit===unit)&&(!status||p.status===status)));
 }
 main.addEventListener("click",event=>{
- const ppt=event.target.closest("button[data-cycle-ppt]");
- if(ppt){void exportCyclePpt(ppt);return;}
  const signOutButton=event.target.closest("button[data-sign-out]");
  if(signOutButton){void signOut(signOutButton);return;}
  const retry=event.target.closest("button[data-profile-retry]");

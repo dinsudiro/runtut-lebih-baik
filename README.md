@@ -45,7 +45,7 @@ Setelah sebuah repo template resmi tersedia, pemilik repo bisa menambahkan tombo
 
 Netlify menjalankan `npm run build` untuk menyiapkan pustaka ekspor PowerPoint. Untuk hosting lain, jalankan `npm ci` dan `npm run build` sebelum menerbitkan folder `dist`, lalu sediakan fungsi HTTP yang setara pada `/api/runtut` di origin HTTPS yang sama.
 
-**Unduh PowerPoint** tersedia saat membuka siklus PDSA aktif atau riwayatnya. Dokumen dibuat di browser dari data siklus dan bisa diedit di PowerPoint.
+Buka menu **Unduh** untuk membuat PowerPoint satu target atau semua target. Untuk satu target, kamu juga bisa memilih satu siklus dari pilihan yang tersedia. Ringkasan target dilanjutkan dengan analisis 5 Why atau diagram Fishbone dan tahap PDSA yang tercatat. Dokumen dibuat di browser dan bisa diedit di PowerPoint.
 
 Rujukan [Supabase Auth OTP](https://supabase.com/docs/guides/auth/auth-email-passwordless), [Supabase SMTP](https://supabase.com/docs/guides/auth/auth-smtp), dan [Netlify deploy](https://docs.netlify.com/deploy/create-deploys/).
 

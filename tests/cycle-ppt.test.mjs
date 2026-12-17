@@ -46,8 +46,30 @@ test("PowerPoint orders all phases and embeds editable chart data and paginated 
 test("A legacy summary never invents activity, study history, or an empty chart", async () => {
   const { zip, slides } = await slidesFor({ ...base, status: "Riwayat ringkas", actual: 46,
     resultLabel: "Sasaran belum tercapai", next: [["Yang dipelajari", "Uji perlu dilanjutkan"]] });
-  assert.equal(slides.length, 6);
+  assert.equal(slides.length, 7);
   assert.equal(zip.file("ppt/charts/chart1.xml"), null);
   assert.ok(slides.some(slide => slide.includes("Belum ada kegiatan yang dicatat di Do.")));
   assert.ok(slides.some(slide => slide.includes("Uji perlu dilanjutkan")));
+});
+
+test("A combined deck includes 5 Why and a shaped Fishbone before Plan, plus targets without cycles", async () => {
+  const fishbone = { title: "Penyebab kunjungan rendah", branches: ["Manusia","Metode","Mesin / sistem",
+    "Material / informasi","Pengukuran","Lingkungan"].map((name, index) => ({ name,
+    points: index === 0 ? [{ title:"P01 · PIC belum ditetapkan", score:10, priority:"Prioritas" }] : [],
+  })) };
+  const why = { title: "Pengingat belum rutin", steps: ["Jadwal belum tercatat", "PIC belum ditetapkan"] };
+  const { slides } = await slidesFor([
+    { ...base, analysis:[fishbone,why] },
+    { ...base, title:"Target tanpa siklus", cycle:"Target", hasCycle:false, analysis:[] },
+  ]);
+  const find = value => slides.findIndex(slide => slide.includes(value));
+  assert.ok(find("Target dan konteks siklus") < find("Fishbone · Peta penyebab"));
+  assert.ok(find("5 Why · Telusuri penyebab") < find("Rencana uji perbaikan"));
+  const diagram=slides[find("Fishbone · Peta penyebab")];
+  assert.ok((diagram.match(/prst="line"/g)||[]).length>=9);
+  assert.match(diagram,/Material \/ informasi/);
+  assert.match(diagram,/P01 · PIC belum ditetapkan/);
+  assert.ok(find("Fishbone · Rincian penyebab") > find("Fishbone · Peta penyebab"));
+  assert.ok(find("Target tanpa siklus") > find("Keputusan dan langkah berikutnya"));
+  assert.equal(slides.filter(slide=>slide.includes("Rencana uji perbaikan")).length,1);
 });
