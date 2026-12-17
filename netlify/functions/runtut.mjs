@@ -242,7 +242,7 @@ function profileData(row) {
 }
 
 async function profileRequest(request, client, token) {
-  const url = client.dataUrl + "/runtut_members?select=user_id," + profileFields.join(",");
+  const url = client.dataUrl + "/runtut_members?select=user_id,role," + profileFields.join(",");
   let changes;
   if (request.method === "PUT") {
     const input = await readJson(request);
@@ -254,7 +254,7 @@ async function profileRequest(request, client, token) {
   const current = await upstream(url + "&limit=2", client, { token });
   if (!current.ok) return reply(503, { error: "Data diri belum bisa dibuka. Coba lagi." });
   const rows = await current.json();
-  if (rows.length !== 1 || typeof rows[0].user_id !== "string") {
+  if (rows.length !== 1 || typeof rows[0].user_id !== "string" || !["viewer", "editor"].includes(rows[0].role)) {
     return reply(403, { error: "Akses data diri tidak tersedia." });
   }
   if (!changes) return reply(200, { profile: profileData(rows[0]) });
@@ -271,7 +271,8 @@ async function profileRequest(request, client, token) {
 export default async function handler(request) {
   try {
     const method = request.method;
-    const origin = new URL(request.url).origin;
+    const requestUrl = new URL(request.url);
+    const origin = requestUrl.origin;
     if (!["GET", "POST", "PUT", "DELETE"].includes(method)) return reply(405, { error: "Metode tidak tersedia." });
     if (method !== "GET" && request.headers.get("origin") !== origin) return reply(403, { error: "Permintaan ditolak." });
     const kind = provider();
@@ -296,23 +297,28 @@ export default async function handler(request) {
       error: error === 401 ? "Masuk untuk membuka ruang kerja." : "Akses ruang kerja tidak tersedia.",
       loginMethod,
     });
-    const membership = await getRole(client, token);
-    if (membership.error) return reply(membership.error, { error: "Akses ruang kerja tidak tersedia.", loginMethod });
-    if (new URL(request.url).searchParams.get("view") === "profile") {
+    if (requestUrl.searchParams.get("view") === "profile") {
       return await profileRequest(request, client, token);
     }
-    let path = client.dataUrl + "/runtut_workspace?id=eq.1&select=state,revision";
-    let options = { token };
+    const path = client.dataUrl + "/runtut_workspace?id=eq.1&select=state,revision";
+    // Workspace reads are also guarded by RLS. The handler still checks membership
+    // before returning any data. Writes wait for the editor check.
+    const [membership, read] = await Promise.all([
+      getRole(client, token),
+      method === "GET" ? upstream(path, client, { token }) : null,
+    ]);
+    if (membership.error) return reply(membership.error, { error: "Akses ruang kerja tidak tersedia.", loginMethod });
+    let result = read;
     if (method === "PUT") {
       if (membership.role !== "editor") return reply(403, { error: "Akun ini hanya bisa melihat data." });
       const input = await readJson(request);
       if (!input || !validState(input.data) || !Number.isSafeInteger(input.revision) || input.revision < 0) {
         return reply(400, { error: "Data tidak valid atau melebihi batas ukuran ruang kerja." });
       }
-      path += "&revision=eq." + input.revision;
-      options = { token, method: "PATCH", body: JSON.stringify({ state: input.data }), headers: { Prefer: "return=representation" } };
+      result = await upstream(path + "&revision=eq." + input.revision, client, {
+        token, method: "PATCH", body: JSON.stringify({ state: input.data }), headers: { Prefer: "return=representation" },
+      });
     }
-    const result = await upstream(path, client, options);
     if (result.status === 401 || result.status === 403) return reply(result.status, { error: "Akses ruang kerja tidak tersedia." });
     if (!result.ok) return reply(503, { error: "Data belum dapat diproses. Coba lagi." });
     const rows = await result.json();

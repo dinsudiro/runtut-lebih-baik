@@ -50,12 +50,12 @@ test("Neon config permits paired cloud endpoints only", () => {
 });
 
 test("members can update personal fields without changing workspace roles", async () => {
-  let row = { user_id: "pic", display_name: "", job_title: "", directorate: "" };
+  let row = { user_id: "pic", role: "viewer", display_name: "", job_title: "", directorate: "" };
   const query = "?view=profile";
   const cookie = appCookie + "=" + session;
   await withNeon((url, options) => {
     if (url === auth + "/get-session") return Response.json({}, { headers: { "set-auth-jwt": jwt } });
-    if (url.includes("select=role")) return Response.json([{ role: "viewer" }]);
+    assert.match(url, /select=user_id,role,/);
     if (options.method === "PATCH") {
       assert.equal(new URL(url).searchParams.get("user_id"), "eq.pic");
       assert.deepEqual(JSON.parse(options.body), { display_name: "Nama Uji", job_title: "PIC", directorate: "Mutu" });
