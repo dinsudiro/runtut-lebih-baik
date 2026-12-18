@@ -1,5 +1,11 @@
 const apiPath = "/api/runtut";
 const profilePath = apiPath + "?view=profile";
+const organizationPath = apiPath + "?view=organization";
+const superadminPath = apiPath + "?view=superadmin";
+let organizationsEnabled = false;
+let activeOrganization = null;
+let isSuperadmin = false;
+let adminOnly = false;
 const targetListPath = apiPath + "?view=targets";
 const minChangesSavings = 8_192;
 let showingTargetSummary = false;
@@ -17,18 +23,25 @@ async function requestWorkspace(method = "GET", body, path = apiPath) {
     method,
     credentials: "same-origin",
     cache: "no-store",
-    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(activeOrganization ? { "X-Runtut-Organization": activeOrganization.id } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw Object.assign(new Error(payload.error || "Ruang kerja tidak dapat dibuka."), {
-      status: response.status, loginMethod: payload.loginMethod,
+      status: response.status, loginMethod: payload.loginMethod, organizations: payload.organizations,
     });
   }
   return payload;
 }
 
 function resetWorkspace() {
+  activeOrganization = null;
+  isSuperadmin = false;
+  adminOnly = false;
   if (dialog.open) dialog.close();
   access = null;
   revision = 0;
@@ -223,11 +236,12 @@ function showPasswordLogin(message = "", step = "login", email = "") {
   const signingUp = step === "signup";
   const form = renderLogin(
     login ? "Masuk ke Runtut" : signingUp ? "Daftar akun" : resetting ? "Buat password baru" : "Atur password",
-    login ? "Masuk dengan email dan password akun kamu."
-      : signingUp ? "Pakai email dan password untuk daftar. Akses ke ruang kerja diberikan oleh pengelola."
+    login ? (organizationsEnabled ? "Masukkan email, password, dan kode organisasi kamu." : "Masuk dengan email dan password akun kamu.")
+      : signingUp ? (organizationsEnabled ? "Daftar dengan email dan password. Siapkan kode organisasi untuk masuk." : "Pakai email dan password untuk daftar. Akses ke ruang kerja diberikan oleh pengelola.")
       : resetting ? "Masukkan kode enam angka dari email, lalu buat password baru."
         : "Kami akan mengirim kode untuk mengatur password pertama atau memulihkan akun.",
     `<label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+     ${login && organizationsEnabled ? '<label>Kode organisasi<input name="organizationCode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digit"></label>' : ""}
      ${resetting ? '<label>Kode dari email <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>' : ""}
      ${login || resetting || signingUp ? `<label>${resetting ? "Password baru" : "Password"}
        <input type="password" name="password" autocomplete="${login ? "current-password" : "new-password"}" ${resetting || signingUp ? 'minlength="8" aria-describedby="password-hint"' : ""} maxlength="128" required>
@@ -266,11 +280,12 @@ function showPasswordLogin(message = "", step = "login", email = "") {
       const result = await requestWorkspace("POST", {
         action: login ? "password-login" : signingUp ? "sign-up" : resetting ? "reset-password" : "send-reset-code",
         email: address, password: form.elements.password?.value, code: form.elements.code?.value,
+        organizationCode: form.elements.organizationCode?.value,
       });
       if (login) await openWorkspace();
       else if (signingUp) {
         if (result.verifyEmail) showSignupVerification(address);
-        else showPasswordLogin("Kamu bisa masuk sekarang. Hubungi pengelola untuk akses ruang kerja.", "login", address);
+        else showPasswordLogin(organizationsEnabled ? "Akun siap. Masuk dengan kode organisasi." : "Kamu bisa masuk sekarang. Hubungi pengelola untuk akses ruang kerja.", "login", address);
       }
       else if (resetting) {
         showPasswordLogin("Password tersimpan. Masuk dengan password baru.", "login", address);
@@ -311,7 +326,7 @@ function showSignupVerification(email) {
       if (resend) {
         info.textContent = "Kalau email masih perlu diverifikasi, kode baru akan dikirim.";
         form.elements.code.focus();
-      } else showPasswordLogin("Email sudah terverifikasi. Hubungi pengelola untuk akses ruang kerja.", "login", email);
+      } else showPasswordLogin(organizationsEnabled ? "Email terverifikasi. Masuk dengan kode organisasi." : "Email sudah terverifikasi. Hubungi pengelola untuk akses ruang kerja.", "login", email);
     } catch (error) {
       info.dataset.tone = "error";
       info.textContent = error.message;
@@ -329,11 +344,16 @@ async function openWorkspace() {
     delete main.dataset.login;
     await renderWorkspaceRoute();
   } catch (error) {
+    organizationsEnabled = error.organizations ?? organizationsEnabled;
     showLogin(error.status === 401 ? "" : (error.status ? error.message : "Koneksi terputus. Coba lagi."), error.loginMethod);
   }
 }
 
 function loadWorkspace(payload) {
+  organizationsEnabled = payload.organizations ?? organizationsEnabled;
+  activeOrganization = payload.organization ?? null;
+  isSuperadmin = payload.superadmin === true;
+  adminOnly = payload.adminOnly === true;
   showingTargetSummary = payload.summary === true;
   const stored = showingTargetSummary ? null : JSON.stringify(payload.data);
   applyWorkspace(payload);
@@ -549,4 +569,116 @@ async function loadProfile(form) {
       working = fields.disabled = false;
     }
   };
+}
+
+function orgPage(isAdmin) {
+  if (isAdmin) return heading("Konfirmasi Superadmin","") + card("Daftarkan organisasi",
+    '<form class="account-profile" id="runtut-superadmin"><fieldset>' +
+    field("Nama organisasi","org_name",'maxlength="120" required') +
+    field("Nama PIC","person_name",'maxlength="100" required') +
+    field("Email PIC","person_email",'type="email" maxlength="254" required') +
+    '<button class="btn" type="submit">Buat workspace</button></fieldset><p class="meta" role="status"></p></form>') +
+    (adminOnly ? '<button class="btn secondary" type="button" data-sign-out>Keluar</button>' : "");
+  return heading("Konfirmasi Organisasi","") + '<div id="runtut-org-settings" aria-live="polite"><p>Memuat pengaturan…</p></div>';
+}
+
+function bindSuperadmin(form) {
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const status = form.querySelector("[role=status]");
+    const input = Object.fromEntries(new FormData(form));
+    const fieldset = form.querySelector("fieldset");
+    fieldset.disabled = true;
+    status.textContent = "Membuat workspace…";
+    try {
+      const result = await requestWorkspace("PUT", input, superadminPath);
+      form.reset();
+      status.textContent = "Workspace " + result.name + " dibuat. Kode organisasi " + result.code + ".";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      fieldset.disabled = false;
+    }
+  };
+}
+
+async function readOrganizationLogo(file) {
+  if (!file?.size) return null;
+  if (!["image/png","image/jpeg","image/webp"].includes(file.type) || file.size > 130_000) {
+    throw new Error("Gunakan PNG, JPG, atau WebP hingga 130 KB.");
+  }
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Logo belum bisa dibaca."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function loadOrganization(container, result) {
+  try {
+    result ??= await requestWorkspace("GET", undefined, organizationPath);
+    if (!container.isConnected) return;
+    const { organization: org, members } = result;
+    const image = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(org.logo)
+      ? '<img class="org-logo" alt="Logo organisasi" src="'+esc(org.logo)+'">' : "";
+    const current = dlist([["Nama organisasi",org.name],["Kode organisasi",org.code]]);
+    const settings = '<form class="account-profile" id="org-details"><fieldset>'+
+      area("Alamat","address",org.address).replace("<textarea ",'<textarea maxlength="500" ')+
+      field("Telepon","phone",'maxlength="50" type="tel" value="'+esc(org.phone)+'"')+
+      field("Logo","logo",'type="file" accept="image/png,image/jpeg,image/webp"')+
+      (org.logo?'<label><input type="checkbox" name="remove_logo"> Hapus logo saat disimpan</label>':"")+
+      '<button class="btn" type="submit">Simpan pengaturan</button></fieldset><p class="meta" role="status"></p></form>';
+    const rows = members.map((m,index)=>[esc(m.name||"—"),esc(m.email),esc(m.job||"—"),esc(m.department||"—"),
+      m.pic?"PIC":m.role==="editor"?"Editor":"Hanya lihat",
+      '<button class="btn secondary" type="button" data-edit-org-member="'+index+'">Edit</button>']);
+    const member = '<form class="account-profile" id="org-member"><fieldset>'+
+      field("Email anggota","email",'type="email" required maxlength="254"')+
+      field("Nama anggota","display_name",'maxlength="100"')+field("Jabatan","job_title",'maxlength="100"')+
+      field("Departemen","directorate",'maxlength="100"')+
+      inputSelect("Akses","role",[["viewer","Hanya lihat"],["editor","Editor"]])+
+      '<button class="btn" type="submit">Simpan anggota</button><button class="btn secondary" type="reset">Kosongkan</button></fieldset><p class="meta" role="status"></p></form>';
+    container.innerHTML = card("Profil organisasi",'<div class="pad">'+image+current+'</div>'+settings) +
+      card("Anggota",table(["Nama","Email","Jabatan","Departemen","Akses","Aksi"],rows,"Belum ada anggota.",true)+member);
+    const details = container.querySelector("#org-details");
+    const roster = container.querySelector("#org-member");
+    function bind(form, operation, prepare) {
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const status = form.querySelector("[role=status]");
+        const data = new FormData(form);
+        const fieldset = form.querySelector("fieldset");
+        fieldset.disabled = true;
+        status.textContent = "Menyimpan…";
+        try {
+          const payload = await prepare(data);
+          const updated = await requestWorkspace("PUT", { operation, payload }, organizationPath);
+          await loadOrganization(container, updated);
+          if (container.isConnected) flash("Pengaturan organisasi tersimpan");
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          fieldset.disabled = false;
+        }
+      };
+    }
+    bind(details, "settings", async inputs => ({
+      address: inputs.get("address").trim(), phone: inputs.get("phone").trim(),
+      logo: await readOrganizationLogo(inputs.get("logo")) ?? (inputs.has("remove_logo") ? "" : org.logo),
+    }));
+    bind(roster, "member", async inputs => Object.fromEntries(inputs));
+    container.querySelectorAll("[data-edit-org-member]").forEach(button => {
+      button.onclick = () => {
+        const m = members[Number(button.dataset.editOrgMember)];
+        roster.elements.email.value = m.email;
+        roster.elements.display_name.value = m.name;
+        roster.elements.job_title.value = m.job;
+        roster.elements.directorate.value = m.department;
+        roster.elements.role.value = m.role;
+        roster.elements.display_name.focus();
+      };
+    });
+  } catch (error) {
+    if (container.isConnected) container.textContent = error.message;
+  }
 }

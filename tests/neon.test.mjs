@@ -239,3 +239,48 @@ test("invalid provider configuration never falls back or sends credentials", asy
     assert.equal((await api(request("GET"))).status, 503);
   });
 });
+
+test("organization login scopes the cookie and blocks a stale-tab write", async () => {
+  const org = "a1234567-1234-1234-1234-123456789012";
+  const other = "b1234567-1234-1234-1234-123456789012";
+  const membership = { organization: { id: org, role: "viewer", pic: false, name: "Org A" }, superadmin: false };
+  let wrote = false;
+  process.env.RUNTUT_ORGANIZATIONS = "true";
+  try {
+    await withNeon(async (url, opts) => {
+      if (url === auth + "/sign-in/email") return Response.json({}, { headers: { "Set-Cookie": upstreamCookie + "=" + session } });
+      if (url === auth + "/get-session") return Response.json({}, { headers: { "set-auth-jwt": jwt } });
+      assert.equal(opts.headers.Authorization, "Bearer " + jwt);
+      if (url.endsWith("/rpc/runtut_org_enter")) {
+        return Response.json(JSON.parse(opts.body).code === "042691" ? membership : { error: "code" });
+      }
+      if (url.endsWith("/rpc/runtut_org_session")) {
+        return Response.json(JSON.parse(opts.body).org === org ? membership : { organization: null, superadmin: false });
+      }
+      if (opts.method === "PATCH") wrote = true;
+      assert.match(url, new RegExp("runtut_org_workspace\\?organization_id=eq\\." + org));
+      return Response.json([{ state: blank, revision: 0 }]);
+    }, async () => {
+      const login = organizationCode => api(request("POST", { body: {
+        action: "password-login", email: "member@example.org", password: "test-password", organizationCode,
+      } }));
+      assert.equal((await login("999999")).status, 403);
+      const accepted = await login("042691");
+      assert.equal(accepted.status, 200);
+      assert.ok(accepted.headers.getSetCookie().some(value => value.startsWith("__Host-runtut-org=" + org)));
+      const cookies = appCookie + "=" + session + "; __Host-runtut-org=" + org;
+      assert.equal((await api(request("GET", { cookie: cookies }))).status, 200);
+      assert.equal((await api(request("GET", { cookie: cookies.replace(org, other) }))).status, 403);
+      assert.equal((await api(request("GET", { cookie: cookies, query: "?view=organization" }))).status, 403);
+      assert.equal((await api(request("PUT", { cookie: cookies, query: "?view=superadmin", body: {} }))).status, 409);
+      const put = request("PUT", { cookie: cookies, body: { data: blank, revision: 0 } });
+      put.headers.set("X-Runtut-Organization", other);
+      assert.equal((await api(put)).status, 409);
+      put.headers.set("X-Runtut-Organization", org);
+      assert.equal((await api(put)).status, 403);
+      assert.equal(wrote, false);
+    });
+  } finally {
+    delete process.env.RUNTUT_ORGANIZATIONS;
+  }
+});
