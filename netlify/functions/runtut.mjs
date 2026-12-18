@@ -2,13 +2,17 @@ import { authNeon, neonConfig, neonSessionCookie, validNeonSession } from "../li
 
 const supabaseCookie = "__Host-runtut";
 const neonCookie = "__Host-runtut-neon";
+const orgCookie = "__Host-runtut-org";
+const orgIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const orgFilter = id => "&organization_id=eq." + id;
+const emptyOrgWorkspace = { next: 1, targets: [], projects: [], sources: [], roots: [], problems: [], priorities: [] };
 const maxPayloadBytes = 750_000;
 const collections = ["targets", "roots", "projects", "sources", "problems", "priorities"];
 const responseHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
 function reply(status, data, cookie) {
   const headers = new Headers(responseHeaders);
-  if (cookie) headers.append("Set-Cookie", cookie);
+  for (const value of [cookie].flat()) if (value) headers.append("Set-Cookie", value);
   return Response.json(data, { status, headers });
 }
 
@@ -19,7 +23,7 @@ function provider() {
 }
 
 function config(kind, appOrigin) {
-  if (kind === "neon") return { ...neonConfig(process.env), kind, appOrigin, cookieName: neonCookie };
+  if (kind === "neon") return { ...neonConfig(process.env), organizations: process.env.RUNTUT_ORGANIZATIONS === "true", kind, appOrigin, cookieName: neonCookie };
   const origin = new URL(process.env.SUPABASE_URL ?? "");
   const key = process.env.SUPABASE_PUBLISHABLE_KEY ?? "";
   if (origin.protocol !== "https:" || !/^[a-z0-9]+\.supabase\.co$/.test(origin.hostname) ||
@@ -204,7 +208,6 @@ async function login(client, input) {
         const existing = ["USER_ALREADY_EXISTS", "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"].includes(result?.code);
         if (!existing) return reply(400, { error: "Email atau password belum bisa dipakai. Periksa lalu coba lagi." });
       }
-      // A new account must be approved by the workspace owner before it gets a workspace session.
       return reply(200, { ok: true, verifyEmail: !result?.token });
     }
     if (input.action === "resend-signup-code" || input.action === "verify-signup-code") {
@@ -249,7 +252,7 @@ async function login(client, input) {
         return reply(403, { error: "Cek email untuk verifikasi akun, lalu coba masuk lagi." });
       }
       if (!response.ok) return reply(401, { error: "Email atau password salah." });
-      return await finishLogin(client, response);
+      return await finishLogin(client, response, input.organizationCode);
     }
   }
   if (input.action === "send-code") {
@@ -271,9 +274,62 @@ async function login(client, input) {
   return await finishLogin(client, response);
 }
 
-async function finishLogin(client, response) {
+async function orgRpc(client, token, operation, input) {
+  const result = await upstream(client.dataUrl + "/rpc/runtut_org_" + operation, client, {
+    token, method: "POST", body: JSON.stringify(input),
+  });
+  if (!result.ok) return { status: [400, 401, 403, 409, 429].includes(result.status) ? result.status : 503 };
+  return { data: await result.json(), status: 200 };
+}
+
+async function finishOrganizationLogin(client, session, code) {
+  if (code && (typeof code !== "string" || !/^\d{6}$/.test(code))) {
+    return reply(400, { error: "Masukkan kode organisasi 6 digit." });
+  }
+  const result = code ? await orgRpc(client, session.token, "enter", { code })
+    : await orgRpc(client, session.token, "session", { org: null });
+  if (!result.data) return reply(result.status, { error: "Akses organisasi belum dapat diperiksa." });
+  const { error, organization, superadmin } = result.data;
+  if (error === "rate") return reply(429, { error: "Terlalu banyak percobaan kode. Coba lagi dalam 15 menit." });
+  if (error === "verify") return reply(403, { error: "Verifikasi email akun kamu sebelum bergabung." });
+  if (code ? !organization : !superadmin) {
+    return reply(403, { error: code ? "Kode organisasi tidak cocok." : "Masukkan kode organisasi 6 digit." });
+  }
+  return reply(200, { ok: true, superadmin, organization }, [
+    cookie(client.cookieName, session.credential, session.expires),
+    cookie(orgCookie, organization?.id ?? "", organization ? session.expires : 0),
+  ]);
+}
+
+async function orgManagement(request, client, token, id, view, membership) {
+  if (view === "superadmin") {
+    if (!membership.superadmin) return reply(403, { error: "Halaman ini khusus Superadmin." });
+    if (request.method !== "PUT") return reply(405, { error: "Metode tidak tersedia." });
+    const input = await readJson(request);
+    if (!input || !["org_name", "person_name", "person_email"].every(key =>
+      typeof input[key] === "string" && input[key].trim())) {
+      return reply(400, { error: "Lengkapi nama organisasi, nama PIC, dan email PIC." });
+    }
+    const result = await orgRpc(client, token, "register", {
+      org_name: input.org_name.trim(), person_name: input.person_name.trim(), person_email: input.person_email.trim(),
+    });
+    return reply(result.status, result.data ?? { error: "Organisasi belum bisa dibuat. Periksa isian lalu coba lagi." });
+  }
+  if (!membership.organization?.pic) return reply(403, { error: "Halaman ini khusus PIC organisasi." });
+  const input = request.method === "GET" ? { operation: "read", payload: {} } : await readJson(request);
+  if (!input || !["read", "settings", "member"].includes(input.operation) || !input.payload ||
+      (request.method === "PUT" && input.operation === "read")) {
+    return reply(400, { error: "Pengaturan organisasi tidak valid." });
+  }
+  const result = await orgRpc(client, token, "manage", { org: id, operation: input.operation, payload: input.payload });
+  if (result.data?.error === "account") return reply(400, { error: "Anggota perlu daftar dan verifikasi email dulu." });
+  return reply(result.status, result.data ?? { error: "Pengaturan organisasi belum bisa diproses." });
+}
+
+async function finishLogin(client, response, organizationCode) {
   const session = await loginSession(client, response);
   if (session.error) return reply(session.error, { error: "Sesi tidak dapat dibuka." });
+  if (client.organizations) return await finishOrganizationLogin(client, session, organizationCode);
   const membership = await getRole(client, session.token);
   if (membership.error === 403 && client.kind === "neon") {
     return reply(403, { error: "Akun kamu belum punya akses ruang kerja. Minta pengelola menambahkan email kamu." });
@@ -288,8 +344,10 @@ function profileData(row) {
   return Object.fromEntries(profileFields.map(key => [key, row[key]]));
 }
 
-async function profileRequest(request, client, token) {
-  const url = client.dataUrl + "/runtut_members?select=user_id,role," + profileFields.join(",");
+async function profileRequest(request, client, token, orgId) {
+  const table = orgId ? "runtut_org_members" : "runtut_members";
+  const url = client.dataUrl + "/" + table + "?select=user_id,role," + profileFields.join(",") +
+    (orgId ? orgFilter(orgId) : "");
   let changes;
   if (request.method === "PUT") {
     const input = await readJson(request);
@@ -330,7 +388,7 @@ export default async function handler(request) {
         try { await authNeon(config(kind, origin), "/sign-out", { session: credential, method: "POST" }); }
         catch { /* The local session cookie is still cleared. */ }
       }
-      return reply(200, { ok: true }, cookie(name, "", 0));
+      return reply(200, { ok: true }, [cookie(name, "", 0), cookie(orgCookie, "", 0)]);
     }
     const client = config(kind, origin);
     if (method === "POST") {
@@ -342,17 +400,41 @@ export default async function handler(request) {
     const loginMethod = kind === "neon" ? "password" : "otp";
     if (error) return reply(error, {
       error: error === 401 ? "Masuk untuk membuka ruang kerja." : "Akses ruang kerja tidak tersedia.",
-      loginMethod,
+      loginMethod, organizations: client.organizations === true,
     });
-    if (requestUrl.searchParams.get("view") === "profile") {
-      return await profileRequest(request, client, token);
+    const view = requestUrl.searchParams.get("view");
+    let organizationSession;
+    let orgId;
+    if (client.organizations) {
+      const selected = readCookie(request, orgCookie);
+      orgId = orgIdPattern.test(selected) ? selected : null;
+      const expected = request.headers.get("x-runtut-organization");
+      if ((expected && expected !== orgId) || (method === "PUT" && orgId && expected !== orgId)) {
+        return reply(409, { error: "Organisasi aktif berubah. Muat ulang halaman." });
+      }
+      const result = await orgRpc(client, token, "session", { org: orgId });
+      if (!result.data) return reply(result.status, { error: "Akses organisasi belum dapat diperiksa.", loginMethod, organizations: true });
+      organizationSession = result.data;
+      if (view === "organization" || view === "superadmin") {
+        return await orgManagement(request, client, token, orgId, view, organizationSession);
+      }
+      if (!organizationSession.organization) {
+        if (!orgId && organizationSession.superadmin && method === "GET" && view !== "profile") {
+          return reply(200, {
+            data: emptyOrgWorkspace, revision: 0, role: "viewer", loginMethod,
+            organizations: true, superadmin: true, organization: null, adminOnly: true,
+          });
+        }
+        return reply(403, { error: "Masuk kembali dengan kode organisasi.", loginMethod, organizations: true });
+      }
     }
-    const path = client.dataUrl + "/runtut_workspace?id=eq.1";
+    if (view === "profile") return await profileRequest(request, client, token, orgId);
+    const path = client.dataUrl + (orgId ? "/runtut_org_workspace?organization_id=eq." + orgId : "/runtut_workspace?id=eq.1");
     const readPath = path + "&select=state,revision";
     // Workspace reads are also guarded by RLS. The handler still checks membership
     // before returning any data. Writes wait for the editor check.
     const [membership, read, input] = await Promise.all([
-      getRole(client, token),
+      organizationSession?.organization ?? getRole(client, token),
       method === "GET" ? upstream(readPath, client, { token }) : null,
       method === "PUT" ? readJson(request) : null,
     ]);
@@ -386,7 +468,8 @@ export default async function handler(request) {
     const rows = await result.json();
     if (!rows.length && method === "PUT") return reply(409, { error: "Data sudah berubah. Muat ulang sebelum menyimpan." });
     if (!rows.length) return reply(503, { error: "Ruang kerja belum disiapkan." });
-    const metadata = { revision: rows[0].revision, role: membership.role, loginMethod };
+    const metadata = { revision: rows[0].revision, role: membership.role, loginMethod,
+      ...(organizationSession && { organizations: true, ...organizationSession }) };
     if (compact) return reply(200, metadata);
     const state = rows[0].state;
     if (requestUrl.searchParams.get("view") === "targets" && JSON.stringify(state).length > 32_000) {

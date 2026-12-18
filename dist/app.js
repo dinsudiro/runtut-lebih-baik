@@ -612,6 +612,8 @@ function pageSources(){
 }
 function pageAccount(attachments){
  const links=[["#saya","Data saya",!attachments],["#saya/lampiran","Lampiran",attachments]];
+ if(activeOrganization?.pic)links.push(["#organisasi","Konfirmasi Organisasi"]);
+ if(isSuperadmin)links.push(["#superadmin","Konfirmasi Superadmin"]);
  const nav='<nav class="account-tabs" aria-label="Menu Saya">'+links.map(([url,label,active])=>
    '<a class="btn '+(active?"soft":"secondary")+'" href="'+url+'"'+(active?' aria-current="page"':'')+'>'+label+'</a>').join("")+'</nav>';
  const profile='<form id="account-profile" class="account-profile">'+
@@ -620,7 +622,7 @@ function pageAccount(attachments){
    field("Direktorat","directorate",'maxlength="100"')+
    '<button class="btn" type="submit">Simpan</button></fieldset>'+
    '<p class="meta" role="status" aria-atomic="true"></p><button class="btn secondary" type="button" data-profile-retry hidden>Coba lagi</button></form>';
- return heading("Saya","")+'<div class="account-toolbar">'+nav+
+ return heading("Saya",activeOrganization?.name||"")+'<div class="account-toolbar">'+nav+
    '<button class="btn secondary" type="button" data-sign-out>Keluar</button></div>'+
    (attachments?pageSources():card("Data saya",profile));
 }
@@ -1214,15 +1216,17 @@ function pageAct(p,u,archived=false){
 function render(){
  if(!access)return;
  main.dataset.access=access;
- const parts=location.hash.slice(1).split("/"), page=parts[0]==="workspace"?"target":parts[0]||"target";
+ const parts=location.hash.slice(1).split("/"), page=adminOnly?"superadmin":parts[0]==="workspace"?"target":parts[0]||"target";
  const p=project(parts[1]), item=problem(parts[1]), target=targetById(parts[1]), root=rootById(parts[1]), point=page==="poin"?assessmentById(parts[1]):null;
  const stage=stages.some(([id])=>id===parts[2])?parts[2]:p?.stage;
- const navs=[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["unduh","Unduh"],["saya","Saya"]];
+ const navs=adminOnly?[["superadmin","Superadmin"]]:[["target","Target"],["prioritas","Prioritas"],["proyek","Proyek"],["unduh","Unduh"],["saya","Saya"]];
  const selected=["siklus","proyek"].includes(page)?"proyek":
-   ["akar","poin","masalah"].includes(page)?"target":page==="sumber"?"saya":page;
+   ["akar","poin","masalah"].includes(page)?"target":["sumber","organisasi","superadmin"].includes(page)&&!adminOnly?"saya":page;
  document.getElementById("nav").innerHTML=navs.map(([id,label])=>'<a href="#'+id+'" '+(selected===id?'aria-current="page"':'')+'><span class="nav-icon '+id+'" aria-hidden="true"></span>'+label+'</a>').join("");
  const projectTarget=p&&targetForProject(p);
- main.innerHTML=page==="target"?(target?pageTarget(target,parts[2],parts[3],parts[4]):pageTargets(Object.hasOwn(targetViews,parts[1])?parts[1]:"active")):
+ main.innerHTML=page==="superadmin"&&isSuperadmin?orgPage(true):
+  page==="organisasi"&&activeOrganization?.pic?orgPage(false):
+  ["organisasi","superadmin"].includes(page)?pageAccount(false):page==="target"?(target?pageTarget(target,parts[2],parts[3],parts[4]):pageTargets(Object.hasOwn(targetViews,parts[1])?parts[1]:"active")):
   page==="akar"?(root?pageTarget(targetById(root.targetId),"analisis",root.id):pageTargets()):
   page==="poin"&&point?.fishboneId?pageFishPoint(point):
   page==="unduh"?pageDownloads():page==="saya"||page==="sumber"?pageAccount(page==="sumber"||parts[1]==="lampiran"):page==="masalah"?(item?pageIssue(item):pageIssues()):page==="prioritas"?pageRootPriority():
@@ -1238,6 +1242,10 @@ function render(){
    if(!group.childElementCount)group.remove();
    if(!section.childElementCount)section.remove();
  }else header.replaceChildren();
+ const organizationSite=main.querySelector("#runtut-org-settings");
+ if(organizationSite)void loadOrganization(organizationSite);
+ const superadminForm=main.querySelector("#runtut-superadmin");
+ if(superadminForm)bindSuperadmin(superadminForm);
  const profile=main.querySelector("#account-profile");
  if(profile)void loadProfile(profile);
  const download=main.querySelector("#download-form");

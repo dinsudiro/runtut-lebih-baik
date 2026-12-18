@@ -67,3 +67,18 @@ Template Runtut berbahasa Indonesia tersedia untuk kode verifikasi email, reset 
 4. Uji pendaftaran dan reset password dengan akun uji di branch yang dikonfigurasi. Gunakan alamat pengirim dari domain yang sudah diverifikasi. Hapus langganan `send.otp` jika perlu mengembalikan pengiriman email OTP bawaan Neon.
 
 Rujukan [Customize emails](https://neon.com/docs/auth/guides/customize-emails) dan [Webhooks](https://neon.com/docs/auth/guides/webhooks).
+
+### Banyak organisasi
+
+1. Pada branch yang sama dengan Auth dan Data API, jalankan `setup.sql` jika ini instalasi baru, lalu jalankan `organizations.sql` sekali melalui SQL Editor. Jalankan `test-organizations.sql` hanya pada database uji yang terisolasi. Untuk instalasi yang berjalan, jangan menjalankan ulang `setup.sql` setelah cutover.
+2. Sebagai pemilik database, tetapkan satu identitas Superadmin di `runtut_private.superadmin`. Cari akun di `neon_auth."user"` dengan email dan pastikan emailnya terverifikasi. Simpan ID pengguna, bukan email yang dikirim oleh formulir. Contoh dengan alamat pengganti:
+
+   ```sql
+   insert into runtut_private.superadmin (singleton, user_id)
+   select true, id::text from neon_auth."user"
+   where lower(email) = lower('superadmin@example.com') and "emailVerified" is true;
+   ```
+
+3. Refresh schema Data API bila diperlukan. Aktifkan `RUNTUT_ORGANIZATIONS=true` untuk Netlify Functions pada deploy yang ingin menggunakan sistem organisasi. Login Superadmin tanpa kode untuk membuka Konfirmasi Superadmin. Akun lain masuk dengan kode 6 digit setelah email terverifikasi. Anggota baru mendapat peran **Hanya lihat**. PIC yang ditetapkan mendapat **Editor** dan akses ke Konfirmasi Organisasi.
+4. Untuk data lama, tentukan workspace tujuan secara eksplisit. Setelah membuat organisasi itu, hentikan sementara penulisan ke workspace lama, salin state ke baris `runtut_org_workspace` milik ID organisasi yang dituju, lalu bandingkan state dan jumlah data sebelum memberi akses. Jangan migrasikan daftar anggota lama ke organisasi lain tanpa penetapan peran. Arsipkan tabel lama dan cabut akses Data API ke `runtut_workspace` dan `runtut_members` sesudah cutover. Penyimpanan state lama dan baru terpisah.
+5. Uji dua akun pada dua organisasi berbeda. Verifikasi akses langsung Data API dan jalur normal app. Pastikan Viewer tidak dapat menyimpan, PIC tidak dapat membuka pengaturan organisasi lain, dan Superadmin tanpa organisasi tidak dapat membaca data workspace.

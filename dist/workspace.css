@@ -222,3 +222,6 @@
 }
 
 #main[data-access="viewer"] button[data-cmd]:not([data-cmd="target-attachment"]):not([data-cmd="edit-fish-point"]):not([data-cmd="open-fish-points"]) { display: none; }
+.org-logo { display: block; width: 80px; height: 80px; object-fit: contain; margin-bottom: 16px; }
+.account-profile textarea { width: 100%; }
+.account-profile input[type="checkbox"] { width: auto; min-height: auto; justify-self: start; }
