@@ -56,3 +56,14 @@ Akun Neon Auth yang belum terdaftar di `runtut_members` tidak bisa membuka data.
 Periksa juga dua tabel Runtut pada halaman **Data API**. Row Level Security harus aktif pada keduanya. Uji Netlify, pengiriman email, dan akses database memerlukan proyek Neon yang telah dikonfigurasi.
 
 **Jika kode tidak masuk**, periksa **Auth → Domains**, status Email OTP, dan penyedia email. **Jika ruang kerja belum siap**, periksa kedua URL, jalankan `setup.sql` pada database yang benar, lalu refresh schema cache.
+
+### Email autentikasi bermerek
+
+Template Runtut berbahasa Indonesia tersedia untuk kode verifikasi email, reset password, dan kode masuk jika alur itu digunakan. Login dengan password tetap memakai Neon Auth.
+
+1. Verifikasi domain pengirim di Resend. Pada proyek Netlify, simpan `RUNTUT_AUTH_EMAIL_FROM` sebagai satu alamat dari domain tersebut dan `RESEND_API_KEY` sebagai secret untuk Functions. Gunakan kunci dengan izin pengiriman untuk domain itu.
+2. Deploy fungsi `auth-email`. Fungsi ini memakai `NEON_AUTH_URL` dan `NEON_DATA_API_URL` yang sudah dipakai webapp.
+3. Di branch Neon Auth yang sesuai, periksa webhook yang sudah terpasang. Untuk konfigurasi tanpa webhook lain, aktifkan event `send.otp` dengan URL HTTPS `/.netlify/functions/auth-email` pada domain deploy tersebut. Neon mengalihkan semua email OTP untuk branch itu ke webhook ini. Jika webhook lain sudah ada, gabungkan pemrosesan event pada webhook yang sedang dipakai sebelum mengubah konfigurasi.
+4. Uji pendaftaran dan reset password dengan akun uji di branch yang dikonfigurasi. Gunakan alamat pengirim dari domain yang sudah diverifikasi. Hapus langganan `send.otp` jika perlu mengembalikan pengiriman email OTP bawaan Neon.
+
+Rujukan [Customize emails](https://neon.com/docs/auth/guides/customize-emails) dan [Webhooks](https://neon.com/docs/auth/guides/webhooks).
