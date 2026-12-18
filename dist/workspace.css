@@ -26,6 +26,59 @@
 .shell:has(#main[data-login]) .top { display: none; }
 #main[data-login] { max-width: none; margin: 0; padding: 0; }
 
+.form-fields { display: grid; gap: inherit; min-width: 0; }
+.workspace-loading {
+  display: grid;
+  min-height: 100dvh;
+  padding: 24px;
+  place-items: center;
+  background: radial-gradient(ellipse at center, #eee5ff, #f8f5ff 62%);
+  color: #423063;
+}
+.workspace-loading-status {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+  font-size: .95rem;
+  font-weight: 650;
+}
+.workspace-loading-mark {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+  border: 1px solid #9d7dd2;
+  border-radius: 17px;
+  background: #553187;
+  color: white;
+  box-shadow: 0 10px 24px #55318732;
+  font-size: 1.8rem;
+}
+.workspace-loading-track {
+  width: 74px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #ddcfee;
+}
+.workspace-loading-track::before {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: #7650b1;
+  content: "";
+  animation: workspace-loading-slide 1.3s ease-in-out infinite alternate;
+}
+@keyframes workspace-loading-slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(163%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-loading-track::before { animation: none; }
+}
+
 .landing {
   --landing-ink: #242039;
   --landing-muted: #575168;
