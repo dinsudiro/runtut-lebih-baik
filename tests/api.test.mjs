@@ -70,6 +70,64 @@ test("compare-and-swap applies one editor update then rejects a stale revision",
   });
 });
 
+test("target list omits analysis and log detail and full read still returns them", async () => {
+  const state = {
+    ...blank,
+    targets: [{ id: "target", title: "Volume", project: "cycle" }],
+    roots: [{ id: "root", targetId: "target", note: "x".repeat(36_000) }],
+    projects: [{
+      id: "cycle", stage: "study",
+      archives: [{ number: 1, result: 4, summary: "Historical detail" }],
+      updates: [
+        { metric: "outcome", value: 7, status: "Tercatat", note: "Full note" },
+        { metric: "outcome", value: 6, status: "Digantikan" },
+        { metric: "idea", value: 3, status: "Tercatat" },
+      ],
+    }],
+  };
+  await withUpstream(url => Response.json(url.includes("runtut_members")
+    ? [{ role: "viewer" }]
+    : [{ state, revision: 2 }]), async () => {
+    const list = await api(new Request(origin + "/api/runtut?view=targets", { headers: request("GET").headers }));
+    const summary = await list.json();
+    assert.equal(summary.summary, true);
+    assert.equal(summary.role, "viewer");
+    assert.deepEqual(summary.data.targets, state.targets);
+    assert.deepEqual(summary.data.roots, [{ id: "root", targetId: "target" }]);
+    assert.deepEqual(summary.data.projects[0].updates, [{ metric: "outcome", value: 7, status: "Tercatat" }]);
+    assert.deepEqual(summary.data.projects[0].archives, [{ number: 1, result: 4 }]);
+    assert.deepEqual((await (await api(request("GET"))).json()).data, state);
+  });
+});
+
+test("compact changes preserve unrelated records and guard the write after reading", async () => {
+  const baseline = { ...blank, targets: [{ id: "existing", actual: 1 }], sources: [{ id: "ref" }] };
+  let revision = 5;
+  let role = "editor";
+  let changeDuringWrite = false;
+  let saved;
+  await withUpstream((url, options) => {
+    if (url.includes("runtut_members")) return Response.json([{ role }]);
+    const query = new URL(url).searchParams;
+    if (options.method === "PATCH" && changeDuringWrite) revision++;
+    if (query.get("revision") !== "eq." + revision) return Response.json([]);
+    if (options.method !== "PATCH") return Response.json([{ state: baseline, revision }]);
+    assert.equal(query.get("select"), "revision");
+    saved = JSON.parse(options.body).state;
+    return Response.json([{ revision: ++revision }]);
+  }, async () => {
+    const changes = { targets: { length: 1, items: [[0, { id: "existing", actual: 2 }]] } };
+    const write = (revision, changes) => api(request("PUT", { body: { revision, changes } }));
+    assert.deepEqual(await (await write(5, changes)).json(), { revision: 6, role: "editor", loginMethod: "otp" });
+    assert.deepEqual(saved, { ...baseline, targets: [{ id: "existing", actual: 2 }] });
+    assert.equal((await write(6, { targets: { length: 3, items: [[2, { id: "gap" }], [0, { id: "other" }]] } })).status, 400);
+    changeDuringWrite = true;
+    assert.equal((await write(6, changes)).status, 409);
+    role = "viewer";
+    assert.equal((await write(7, changes)).status, 403);
+  });
+});
+
 test("OTP refuses signup, suppresses account enumeration and sets a protected cookie for a member", async () => {
   let allowed = true;
   await withUpstream((url, options) => {

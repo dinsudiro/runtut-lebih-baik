@@ -1,5 +1,16 @@
 const apiPath = "/api/runtut";
 const profilePath = apiPath + "?view=profile";
+const targetListPath = apiPath + "?view=targets";
+const minChangesSavings = 8_192;
+let showingTargetSummary = false;
+let fullWorkspaceRequest;
+let workspaceNeedsFullSave = false;
+let targetListHash = "#target";
+const workspaceCollections = ["targets", "roots", "projects", "sources", "problems", "priorities"];
+
+function isTargetListRoute() {
+  return ["#", "", "#target", "#workspace", "#target/active", "#target/achieved", "#target/archived"].includes(location.hash);
+}
 
 async function requestWorkspace(method = "GET", body, path = apiPath) {
   const response = await fetch(path, {
@@ -21,6 +32,8 @@ function resetWorkspace() {
   if (dialog.open) dialog.close();
   access = null;
   revision = 0;
+  showingTargetSummary = false;
+  workspaceNeedsFullSave = false;
   state = emptyWorkspace();
   document.getElementById("nav").replaceChildren();
   document.getElementById("crumbs").replaceChildren();
@@ -310,24 +323,129 @@ function showSignupVerification(email) {
 
 async function openWorkspace() {
   try {
-    const payload = await requestWorkspace();
-    applyWorkspace(payload);
+    const payload = await requestWorkspace("GET", undefined, isTargetListRoute() ? targetListPath : apiPath);
+    loadWorkspace(payload);
     loginMethod = payload.loginMethod ?? loginMethod;
     delete main.dataset.login;
-    render();
+    await renderWorkspaceRoute();
   } catch (error) {
     showLogin(error.status === 401 ? "" : (error.status ? error.message : "Koneksi terputus. Coba lagi."), error.loginMethod);
   }
 }
 
+function loadWorkspace(payload) {
+  showingTargetSummary = payload.summary === true;
+  const stored = showingTargetSummary ? null : JSON.stringify(payload.data);
+  applyWorkspace(payload);
+  workspaceNeedsFullSave = stored !== null && stored !== JSON.stringify(state);
+}
+
+async function ensureFullWorkspace() {
+  if (!showingTargetSummary) return true;
+  if (!fullWorkspaceRequest) {
+    fullWorkspaceRequest = requestWorkspace().then(payload => {
+      if (!access) return false;
+      loadWorkspace(payload);
+      return true;
+    }).catch(error => {
+      if (error.status === 401 || error.status === 403) showLogin(error.message, error.loginMethod);
+      else flash("Detail belum dapat dimuat. Coba buka lagi.");
+      return false;
+    }).finally(() => { fullWorkspaceRequest = undefined; });
+  }
+  return fullWorkspaceRequest;
+}
+
+async function renderWorkspaceRoute() {
+  if (isTargetListRoute()) targetListHash = location.hash || "#target";
+  else if (showingTargetSummary) {
+    flash("Memuat detail…");
+    if (!(await ensureFullWorkspace())) {
+      if (showingTargetSummary) history.replaceState(null, "", targetListHash);
+      return;
+    }
+    if (working) return;
+    const toast = document.getElementById("toast");
+    if (toast.textContent === "Memuat detail…") toast.hidden = true;
+  }
+  render();
+}
+
+function workspaceChanges(before, after) {
+  const changes = {};
+  if (after.next !== before.next) changes.next = after.next;
+  for (const key of workspaceCollections) {
+    const records = after[key];
+    const previous = before[key];
+    const items = records.flatMap((item, index) =>
+      JSON.stringify(item) === JSON.stringify(previous[index]) ? [] : [[index, item]]);
+    if (items.length || records.length !== previous.length) changes[key] = { length: records.length, items };
+  }
+  return changes;
+}
+
+function waitForSaveRetry(form, submit) {
+  return new Promise(resolve => {
+    const listener = new AbortController();
+    const finish = retry => {
+      listener.abort();
+      resolve(retry);
+    };
+    dialog.addEventListener("close", () => finish(false), { signal: listener.signal });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      finish(true);
+    }, { capture: true, signal: listener.signal });
+    submit.textContent = "Coba lagi";
+    submit.disabled = false;
+    form.querySelector(".form-error").textContent = "Penyimpanan belum terkonfirmasi. Coba lagi dengan isian yang sama.";
+    submit.focus();
+  });
+}
+
+async function saveWorkspace(body, form, submit) {
+  const fields = form?.querySelector(".form-fields");
+  const dismissButtons = form?.querySelectorAll("button[data-dismiss]") ?? [];
+  const preventDismiss = event => event.preventDefault();
+  if (fields) fields.inert = true;
+  try {
+    do {
+      if (form) {
+        submit.disabled = true;
+        submit.textContent = "Menyimpan…";
+        form.querySelector(".form-success").textContent = "Menyimpan…";
+        form.querySelector(".form-error").textContent = "";
+        for (const button of dismissButtons) button.disabled = true;
+        dialog.addEventListener("cancel", preventDismiss);
+      }
+      try {
+        return await requestWorkspace("PUT", body);
+      } catch (error) {
+        if (!form || (error.status && error.status < 500)) throw error;
+        form.querySelector(".form-success").textContent = "";
+      } finally {
+        for (const button of dismissButtons) button.disabled = false;
+        if (form) dialog.removeEventListener("cancel", preventDismiss);
+      }
+    } while (await waitForSaveRetry(form, submit));
+    return null;
+  } finally {
+    if (fields) fields.inert = false;
+    if (form) form.querySelector(".form-success").textContent = "";
+  }
+}
+
 async function runChange(change, { form = false } = {}) {
   if (working || !access) return;
+  if (showingTargetSummary && (!(await ensureFullWorkspace()) || working)) return;
   const before = clone(state);
   const beforeHash = location.hash;
   working = true;
   pendingNotice = "";
-  main.inert = true;
   const submit = dialog.querySelector('[type="submit"]');
+  const formElement = form ? submit?.form : null;
+  const submitLabel = submit?.textContent;
   if (submit) submit.disabled = true;
   try {
     const result = change();
@@ -335,12 +453,24 @@ async function runChange(change, { form = false } = {}) {
       dialog.querySelector(".form-error").textContent = result;
       return;
     }
-    const changed = JSON.stringify(before) !== JSON.stringify(state);
+    const changes = workspaceChanges(before, state);
+    const changed = Object.keys(changes).length > 0;
     if (changed) {
       if (!canEdit()) throw Object.assign(new Error("Akun ini hanya bisa melihat data."), { status: 403 });
-      const payload = await requestWorkspace("PUT", { data: state, revision });
+      const delta = { changes, revision };
+      const full = { data: state, revision, compact: true };
+      const useDelta = !workspaceNeedsFullSave &&
+        JSON.stringify(full).length - JSON.stringify(delta).length >= minChangesSavings;
+      const payload = await saveWorkspace(useDelta ? delta : full, formElement, submit);
+      if (!payload) {
+        state = before;
+        location.hash = beforeHash;
+        render();
+        return;
+      }
       revision = payload.revision;
       access = payload.role;
+      workspaceNeedsFullSave = false;
     }
     const notice = pendingNotice;
     pendingNotice = null;
@@ -361,8 +491,10 @@ async function runChange(change, { form = false } = {}) {
   } finally {
     working = false;
     pendingNotice = null;
-    main.inert = false;
-    if (submit) submit.disabled = false;
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = submitLabel;
+    }
   }
 }
 

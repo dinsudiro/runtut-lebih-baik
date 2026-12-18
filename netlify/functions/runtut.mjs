@@ -104,6 +104,53 @@ function validState(data) {
       item && typeof item.id === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(item.id)));
 }
 
+function applyWorkspaceChanges(state, changes) {
+  if (!changes || Array.isArray(changes) || typeof changes !== "object") return null;
+  const data = { ...state };
+  for (const [key, change] of Object.entries(changes)) {
+    if (key === "next") {
+      data.next = change;
+      continue;
+    }
+    if (!collections.includes(key) || !Number.isSafeInteger(change?.length) ||
+        change.length < 0 || !Array.isArray(change.items) ||
+        change.length > state[key].length + change.items.length) return null;
+    const items = state[key].slice(0, change.length);
+    const indices = new Set();
+    for (const entry of change.items) {
+      if (!Array.isArray(entry) || entry.length !== 2) return null;
+      const [index, item] = entry;
+      if (!Number.isSafeInteger(index) || index < 0 || index >= change.length || indices.has(index)) return null;
+      indices.add(index);
+      items[index] = item;
+    }
+    if (items.length !== change.length || Object.keys(items).length !== change.length) return null;
+    data[key] = items;
+  }
+  return validState(data) && new TextEncoder().encode(JSON.stringify(data)).length <= maxPayloadBytes ? data : null;
+}
+
+function pick(record, keys) {
+  return Object.fromEntries(keys.map(key => [key, record[key]]));
+}
+
+function targetListState(state) {
+  const targetProjects = new Set(state.targets.map(target => target.project).filter(Boolean));
+  return {
+    ...Object.fromEntries(collections.map(key => [key, []])),
+    next: state.next,
+    targets: state.targets.map(target => pick(target, ["id", "title", "unit", "period", "actual", "target", "project", "archived"])),
+    roots: state.roots.map(root => pick(root, ["id", "targetId"])),
+    projects: state.projects.filter(project => targetProjects.has(project.id)).map(project => ({
+      ...pick(project, ["id", "stage", "status", "period", "goal", "baseline", "baselinePeriod"]),
+      archives: project.archives.filter(archive => Number.isFinite(archive.result)).map(archive =>
+        pick(archive, ["number", "period", "goal", "baseline", "baselinePeriod", "result", "resultDate", "resultUpdatedOn"])),
+      updates: project.updates.filter(update => update.metric === "outcome" && update.status !== "Digantikan").map(update =>
+        pick(update, ["metric", "status", "date", "updatedOn", "value"])),
+    })),
+  };
+}
+
 async function getRole(client, token) {
   const result = await upstream(client.dataUrl + "/runtut_members?select=role&limit=1", client, { token });
   if ([401, 403].includes(result.status)) return { error: result.status };
@@ -300,23 +347,38 @@ export default async function handler(request) {
     if (requestUrl.searchParams.get("view") === "profile") {
       return await profileRequest(request, client, token);
     }
-    const path = client.dataUrl + "/runtut_workspace?id=eq.1&select=state,revision";
+    const path = client.dataUrl + "/runtut_workspace?id=eq.1";
+    const readPath = path + "&select=state,revision";
     // Workspace reads are also guarded by RLS. The handler still checks membership
     // before returning any data. Writes wait for the editor check.
-    const [membership, read] = await Promise.all([
+    const [membership, read, input] = await Promise.all([
       getRole(client, token),
-      method === "GET" ? upstream(path, client, { token }) : null,
+      method === "GET" ? upstream(readPath, client, { token }) : null,
+      method === "PUT" ? readJson(request) : null,
     ]);
     if (membership.error) return reply(membership.error, { error: "Akses ruang kerja tidak tersedia.", loginMethod });
     let result = read;
+    let compact = false;
     if (method === "PUT") {
       if (membership.role !== "editor") return reply(403, { error: "Akun ini hanya bisa melihat data." });
-      const input = await readJson(request);
-      if (!input || !validState(input.data) || !Number.isSafeInteger(input.revision) || input.revision < 0) {
-        return reply(400, { error: "Data tidak valid atau melebihi batas ukuran ruang kerja." });
+      const invalid = () => reply(400, { error: "Data tidak valid atau melebihi batas ukuran ruang kerja." });
+      if (!input || !Number.isSafeInteger(input.revision) || input.revision < 0) {
+        return invalid();
       }
-      result = await upstream(path + "&revision=eq." + input.revision, client, {
-        token, method: "PATCH", body: JSON.stringify({ state: input.data }), headers: { Prefer: "return=representation" },
+      const revisionFilter = "&revision=eq." + input.revision;
+      let data = input.data;
+      compact = input.compact === true || Object.hasOwn(input, "changes");
+      if (Object.hasOwn(input, "changes")) {
+        const previous = await upstream(readPath + revisionFilter, client, { token });
+        if (!previous.ok) return reply(previous.status === 401 || previous.status === 403 ? previous.status : 503,
+          { error: "Data belum dapat diproses. Coba lagi." });
+        const [row] = await previous.json();
+        if (!row) return reply(409, { error: "Data sudah berubah. Muat ulang sebelum menyimpan." });
+        data = applyWorkspaceChanges(row.state, input.changes);
+      }
+      if (!validState(data)) return invalid();
+      result = await upstream((compact ? path + "&select=revision" : readPath) + revisionFilter, client, {
+        token, method: "PATCH", body: JSON.stringify({ state: data }), headers: { Prefer: "return=representation" },
       });
     }
     if (result.status === 401 || result.status === 403) return reply(result.status, { error: "Akses ruang kerja tidak tersedia." });
@@ -324,7 +386,13 @@ export default async function handler(request) {
     const rows = await result.json();
     if (!rows.length && method === "PUT") return reply(409, { error: "Data sudah berubah. Muat ulang sebelum menyimpan." });
     if (!rows.length) return reply(503, { error: "Ruang kerja belum disiapkan." });
-    return reply(200, { data: rows[0].state, revision: rows[0].revision, role: membership.role, loginMethod });
+    const metadata = { revision: rows[0].revision, role: membership.role, loginMethod };
+    if (compact) return reply(200, metadata);
+    const state = rows[0].state;
+    if (requestUrl.searchParams.get("view") === "targets" && JSON.stringify(state).length > 32_000) {
+      return reply(200, { ...metadata, data: targetListState(state), summary: true });
+    }
+    return reply(200, { ...metadata, data: state });
   } catch {
     return reply(503, { error: "Ruang kerja belum siap atau koneksi sedang terganggu." });
   }

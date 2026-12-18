@@ -845,6 +845,7 @@ function applyWorkspace(payload){
  state=payload.data;
  revision=payload.revision;
  access=payload.role;
+ if(payload.summary)return;
  state.roots.forEach(migrateFishbonePoints);
  numberCauses();
  for(const p of state.projects){
@@ -856,8 +857,11 @@ const main=document.getElementById("main"), dialog=document.getElementById("dial
 const fmt=new Intl.NumberFormat("id-ID",{maximumFractionDigits:1});
 const n=v=>fmt.format(v);
 function esc(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-const shortDate=(date,year=false)=>new Intl.DateTimeFormat("id-ID",{day:"numeric",month:"short",...(year?{year:"numeric"}:{}),timeZone:"UTC"}).format(new Date(date+"T00:00:00Z"));
-const periodLabel=period=>isAnnualPeriod(period)?"Sepanjang "+period:new Intl.DateTimeFormat("id-ID",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(period+"-01T00:00:00Z"));
+const shortDateFormat=new Intl.DateTimeFormat("id-ID",{day:"numeric",month:"short",timeZone:"UTC"});
+const dateWithYearFormat=new Intl.DateTimeFormat("id-ID",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+const periodFormat=new Intl.DateTimeFormat("id-ID",{month:"long",year:"numeric",timeZone:"UTC"});
+const shortDate=(date,year=false)=>(year?dateWithYearFormat:shortDateFormat).format(new Date(date+"T00:00:00Z"));
+const periodLabel=period=>isAnnualPeriod(period)?"Sepanjang "+period:periodFormat.format(new Date(period+"-01T00:00:00Z"));
 const ideas=p=>p.customIdeas??[];
 function numberProjectIdeas(p){
  const entries=p.archives.flatMap(archive=>archive.ideas??[]).concat(ideas(p));
@@ -1244,7 +1248,7 @@ function inputSelect(label,key,choices,required=true){return '<label>'+esc(label
 function area(label,key,initial="",required=false){return '<label>'+esc(label)+'<textarea name="'+key+'" '+(required?"required":"")+'>'+esc(initial)+'</textarea></label>';}
 function showForm(title,fields,onSubmit,buttonLabel="Simpan",buttonTone=""){
  dialog.classList.remove("fish-point-dialog");
- dialog.innerHTML='<form><div class="form-head"><h2 id="dialog-title">'+esc(title)+'</h2><button class="icon-btn" type="button" aria-label="Tutup" data-dismiss>×</button></div><div class="form-body">'+fields+'<div class="form-error" role="alert"></div><div class="form-success meta" role="status"></div></div><div class="form-footer"><button type="button" class="btn secondary" data-dismiss>Batal</button><button type="submit" class="btn '+esc(buttonTone)+'">'+esc(buttonLabel)+'</button></div></form>';
+ dialog.innerHTML='<form><div class="form-head"><h2 id="dialog-title">'+esc(title)+'</h2><button class="icon-btn" type="button" aria-label="Tutup" data-dismiss>×</button></div><div class="form-body"><div class="form-fields">'+fields+'</div><div class="form-error" role="alert"></div><div class="form-success meta" role="status"></div></div><div class="form-footer"><button type="button" class="btn secondary" data-dismiss>Batal</button><button type="submit" class="btn '+esc(buttonTone)+'">'+esc(buttonLabel)+'</button></div></form>';
  dialog.querySelectorAll("[data-dismiss]").forEach(b=>b.onclick=()=>dialog.close());
  dialog.querySelector("form").onsubmit=async e=>{
    e.preventDefault();
@@ -1499,5 +1503,5 @@ document.addEventListener("click",event=>{
 document.addEventListener("keydown",event=>{
  if(event.key==="Escape")for(const button of document.querySelectorAll("[data-help][aria-expanded=true]"))button.setAttribute("aria-expanded","false");
 });
-window.addEventListener("hashchange",()=>{if(!working)render();window.scrollTo(0,0);});
+window.addEventListener("hashchange",()=>{if(!working)void renderWorkspaceRoute();window.scrollTo(0,0);});
 void openWorkspace();
