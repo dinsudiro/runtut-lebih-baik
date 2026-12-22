@@ -68,7 +68,7 @@ function showLanding() {
       </header>
       <section class="landing-hero" aria-labelledby="landing-title">
         <div class="landing-hero-copy">
-          <p class="landing-category">Ruang kerja PDSA</p>
+          <p class="landing-category">Ruang kerja PDCA</p>
           <h1 id="landing-title">Target meleset.<br><span>Mulai benahinya dari sini.</span></h1>
           <p>Temukan penyebabnya, uji satu perbaikan, dan lihat hasilnya. Target, PIC, dan bukti ada di satu tempat.</p>
           <button type="button" class="btn landing-primary" data-auth="login">Mulai Perjalanan <span aria-hidden="true">↗</span></button>
@@ -91,7 +91,7 @@ function showLanding() {
           <ol>
             <li><strong>Target</strong><p>Catat angka yang ingin dicapai dan selisihnya.</p></li>
             <li><strong>Analisis</strong><p>Petakan dan pilih penyebab yang perlu diuji.</p></li>
-            <li><strong>PDSA</strong><p>Uji perbaikan, cek hasilnya, lalu tentukan langkah selanjutnya.</p></li>
+            <li><strong>PDCA</strong><p>Uji perbaikan, cek hasilnya, lalu tentukan langkah selanjutnya.</p></li>
           </ol>
         </div>
         <div class="landing-preview" aria-label="Contoh tampilan pemantauan target">

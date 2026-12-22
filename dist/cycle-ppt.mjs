@@ -12,7 +12,7 @@ export function buildCycleDeck(PptxGenJS, data, title, targetCount = 1) {
   pptx.layout = "LAYOUT_WIDE";
   pptx.author = "Runtut Lebih Baik";
   pptx.title = title || reports[0].cycle + " · " + reports[0].title;
-  pptx.subject = "Ringkasan proyek PDSA";
+  pptx.subject = "Ringkasan proyek PDCA";
   pptx.theme = { headFontFace: "Aptos Display", bodyFontFace: "Aptos", lang: "id-ID" };
   const sequence = { count: 0 };
   if (reports.length > 1 && targetCount > 1) {
@@ -20,7 +20,7 @@ export function buildCycleDeck(PptxGenJS, data, title, targetCount = 1) {
     index.background = { color: palette.purple };
     index.addText("RUNTUT LEBIH BAIK", { x: .9, y: .75, w: 11.4, h: .4, margin: 0, bold: true, fontSize: 15, color: "E9DAFF" });
     index.addText("Laporan semua target", { x: .9, y: 2.25, w: 11.4, h: 1.1, margin: 0, bold: true, fontSize: 42, color: palette.white });
-    index.addText(targetCount + " target · " + reports.filter(report => report.hasCycle !== false).length + " siklus PDSA",
+    index.addText(targetCount + " target · " + reports.filter(report => report.hasCycle !== false).length + " siklus PDCA",
       { x: .93, y: 3.75, w: 11.4, h: .45, margin: 0, fontSize: 20, color: "E9DAFF" });
     sequence.count++;
   }
@@ -51,7 +51,7 @@ function renderReport(pptx, data, sequence) {
     } else if (stage === "Do") {
       line(12.28, 1.15, .09, .09);
       slide.addShape(pptx.ShapeType.line, { x: 12.37, y: 1.08, w: .17, h: .16, flipV: true, line: stroke });
-    } else if (stage === "Study") {
+    } else if (stage === "Check") {
       [[12.29,.09],[12.41,.16],[12.53,.24]].forEach(([x,height]) => line(x, 1.27-height, 0, height));
     } else {
       line(12.27, 1.15, .29, 0, { endArrowType: "triangle" });
@@ -63,7 +63,7 @@ function renderReport(pptx, data, sequence) {
     sequence.count++;
     box(slide, .65, .38, 1.75, .37, accent);
     text(slide, stage, .77, .43, 1.52, .24, { fontSize: 11, bold: true, color: palette.purple });
-    const withIcon = ["Plan", "Do", "Study", "Act"].includes(stage);
+    const withIcon = ["Plan", "Do", "Check", "Act"].includes(stage);
     if (withIcon) stageIcon(slide, stage, accent);
     text(slide, title, .65, .93, withIcon ? 11.22 : 12.03, .73, { fontSize: 31, bold: true, fontFace: "Aptos Display" });
     slide.addShape(pptx.ShapeType.line, { x: .65, y: 6.94, w: 12.02, h: 0, line: { color: palette.border, width: 1 } });
@@ -75,7 +75,10 @@ function renderReport(pptx, data, sequence) {
   function metric(slide, x, label, amount, note, color) {
     box(slide, x, 1.9, 3.87, 1.2, color);
     text(slide, label, x + .2, 2.02, 3.45, .21, { fontSize: 12, bold: true, color: palette.muted });
-    text(slide, display(amount), x + .2, 2.28, 3.45, .41, { fontSize: 31, bold: true, color: palette.purple });
+    const amountLabel=Number.isFinite(amount)&&data.measureUnit
+      ? display(amount)+(data.measureUnit==="%"?"%":" "+data.measureUnit) : display(amount);
+    text(slide, amountLabel, x + .2, 2.28, 3.45, .41,
+      { fontSize: amountLabel.length>11?22:31, bold: true, color: palette.purple });
     text(slide, note, x + .2, 2.76, 3.45, .2, { fontSize: 10, color: palette.muted });
   }
   function blank(slide, message, y = 2.1) {
@@ -177,11 +180,11 @@ function renderReport(pptx, data, sequence) {
     ]}], "");
   }
 
-  const cover = frame(data.hasCycle===false?"Laporan target":"Laporan PDSA", "");
+  const cover = frame(data.hasCycle===false?"Laporan target":"Laporan PDCA", "");
   box(cover, .65, 1.02, 12.03, 5.53, palette.purple);
   cover.addShape(pptx.ShapeType.ellipse, { x: 10.45, y: 1.46, w: 1.68, h: 1.68,
     fill: { color: "7957B7" }, line: { color: "7957B7" } });
-  text(cover, data.hasCycle===false?"KPI":"PDSA", 10.52, 1.99, 1.53, .52, { bold: true, align: "center", fontSize: 23, color: palette.white });
+  text(cover, data.hasCycle===false?"KPI":"PDCA", 10.52, 1.99, 1.53, .52, { bold: true, align: "center", fontSize: 23, color: palette.white });
   text(cover, data.cycle + "  /  " + data.period, 1.08, 1.61, 8.65, .25, { bold: true, color: "E9DAFF" });
   text(cover, data.title, 1.08, 2.12, 8.65, 1.59, { bold: true, fontSize: 40, color: palette.white, fontFace: "Aptos Display" });
   text(cover, [data.unit, data.owner && "PIC · " + data.owner].filter(Boolean).join("   /   "), 1.1, 4.17, 10.8, .38,
@@ -191,14 +194,14 @@ function renderReport(pptx, data, sequence) {
   const context = frame("Ringkasan",data.hasCycle===false?"Ringkasan target":"Target dan konteks siklus");
   metric(context, .65, "Angka awal", data.baseline, data.baselinePeriod, palette.lavender);
   metric(context, 4.73, data.hasCycle===false?"Target KPI":"Sasaran siklus", data.goal, data.period, palette.blue);
-  metric(context, 8.8, "Capaian terakhir", data.actual, data.actualDate || "Belum ada hasil Study", palette.mint);
+  metric(context, 8.8, "Capaian terakhir", data.actual, data.actualDate || "Belum ada hasil Check", palette.mint);
   if (data.problem && data.problem.length <= 420) {
     box(context, .65, 3.38, 12.03, 1.35, palette.white, palette.border);
     text(context, "Rumusan masalah", .88, 3.59, 11.55, .26, { bold: true, color: palette.purple });
     text(context, data.problem, .88, 3.95, 11.55, .57, { fontSize: 14 });
   } else blank(context, data.problem ? "Rumusan masalah ada di slide berikutnya."
     : "Rumusan masalah belum tersedia pada catatan siklus ini.", 3.38);
-  if (data.hasCycle!==false) text(context, "Plan   →   Do   →   Study   →   Act", .85, 5.42, 11.43, .38,
+  if (data.hasCycle!==false) text(context, "Plan   →   Do   →   Check   →   Act", .85, 5.42, 11.43, .38,
     { fontSize: 20, bold: true, color: palette.purple });
   if (data.problem?.length > 420) records("Ringkasan", "Rumusan masalah",
     [{ title: data.title, lines: [["Masalah", data.problem]] }], "");
@@ -219,7 +222,7 @@ function renderReport(pptx, data, sequence) {
   records("Plan", "Rencana uji perbaikan", data.plan, "Belum ada ide uji yang dicatat.");
   records("Do", "Apa yang sudah dijalankan?", data.activities, "Belum ada kegiatan yang dicatat di Do.", palette.peach);
 
-  const study = frame("Study", "Perkembangan capaian", palette.mint);
+  const study = frame("Check", "Perkembangan capaian", palette.mint);
   const points = data.points.slice(-6);
   metric(study, .65, "Angka awal", data.baseline, data.baselinePeriod, palette.lavender);
   metric(study, 4.73, "Sasaran", data.goal, data.period, palette.blue);
@@ -237,9 +240,9 @@ function renderReport(pptx, data, sequence) {
       legendFontSize: 10, showCatName: false, showTitle: false,
     });
   }
-  if (data.study.length) records("Study", "Catatan pengukuran", data.study, "", palette.mint);
+  if (data.study.length) records("Check", "Catatan pengukuran", data.study, "", palette.mint);
 
-  records("Act", "Keputusan dan langkah berikutnya",
+  records(data.standardized===false?"Check":"Act", "Keputusan dan langkah berikutnya",
     [{ title: data.nextTitle, lines: data.next }, ...data.decisions],
     "Keputusan Act belum dicatat.", palette.blue);
   if (data.sources.length) records("Lampiran", "Bukti dan sumber data", data.sources, "", palette.blue);
@@ -265,7 +268,7 @@ function loadWriter() {
 
 export async function downloadCycleDeck(reports, title, targetCount) {
   const pptx = buildCycleDeck(await loadWriter(), reports, title, targetCount);
-  const name = (title || "Laporan PDSA").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").trim().slice(0, 75) || "PDSA";
-  const suffix = reports.length === 1 ? reports[0].cycle : "Laporan PDSA";
+  const name = (title || "Laporan PDCA").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").trim().slice(0, 75) || "PDCA";
+  const suffix = reports.length === 1 ? reports[0].cycle : "Laporan PDCA";
   await pptx.writeFile({ fileName: name + " - " + suffix + ".pptx", compression: true });
 }
