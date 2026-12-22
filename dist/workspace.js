@@ -81,7 +81,7 @@ function showLanding() {
         <h2 id="masalah-title">Sering ketemu yang begini?</h2>
         <div class="landing-cards">
           <article><span class="landing-icon" aria-hidden="true">↗</span><h3>Angka meleset, penyebabnya belum jelas</h3><p>Bandingkan capaian dengan target. Pakai 5 Why atau Fishbone untuk mengurai penyebab dan menilai mana yang perlu ditangani dulu.</p></article>
-          <article><span class="landing-icon" aria-hidden="true">✓</span><h3>Banyak ide, tindak lanjutnya tercecer</h3><p>Catat setiap ide uji beserta PIC, tenggat, dan ukuran keberhasilan. Ambil bukti dari daftar Lampiran saat dibutuhkan.</p></article>
+          <article><span class="landing-icon" aria-hidden="true">✓</span><h3>Tindak lanjut rencana tercecer</h3><p>Catat setiap rencana beserta PIC, tenggat, dan ukuran keberhasilan. Ambil bukti dari daftar Lampiran saat dibutuhkan.</p></article>
           <article><span class="landing-icon" aria-hidden="true">↻</span><h3>Sudah dicoba, hasilnya susah dilacak</h3><p>Catat hasil di Study dan putuskan langkah berikutnya di Act. Buka lagi riwayat siklus kapan pun tim perlu melihatnya.</p></article>
         </div>
       </section>

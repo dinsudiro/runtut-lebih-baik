@@ -32,7 +32,7 @@ test("PowerPoint orders all phases and embeds editable chart data and paginated 
     sources: [{ title: "Rekap kunjungan", lines: [["Link", "https://example.org/rekap"]] }],
   });
   const locate = value => slides.findIndex(slide => slide.includes(value));
-  const order = ["Target dan konteks siklus","Rencana uji perbaikan","Apa yang sudah dijalankan?",
+  const order = ["Target dan konteks siklus","Rencana Tindakan","Apa yang sudah dijalankan?",
     "Perkembangan capaian","Catatan pengukuran","Keputusan dan langkah berikutnya","Bukti dan sumber data"].map(locate);
   assert.ok(order.every((index, i) => index >= 0 && (i === 0 || index > order[i - 1])));
   assert.ok(slides.some(slide => slide.includes("Penutup catatan yang tidak boleh hilang")));
@@ -64,12 +64,12 @@ test("A combined deck includes 5 Why and a shaped Fishbone before Plan, plus tar
   ]);
   const find = value => slides.findIndex(slide => slide.includes(value));
   assert.ok(find("Target dan konteks siklus") < find("Fishbone · Peta penyebab"));
-  assert.ok(find("5 Why · Telusuri penyebab") < find("Rencana uji perbaikan"));
+  assert.ok(find("5 Why · Telusuri penyebab") < find("Rencana Tindakan"));
   const diagram=slides[find("Fishbone · Peta penyebab")];
   assert.ok((diagram.match(/prst="line"/g)||[]).length>=9);
   assert.match(diagram,/Material \/ informasi/);
   assert.match(diagram,/P01 · PIC belum ditetapkan/);
   assert.ok(find("Fishbone · Rincian penyebab") > find("Fishbone · Peta penyebab"));
   assert.ok(find("Target tanpa siklus") > find("Keputusan dan langkah berikutnya"));
-  assert.equal(slides.filter(slide=>slide.includes("Rencana uji perbaikan")).length,1);
+  assert.equal(slides.filter(slide=>slide.includes("Rencana Tindakan")).length,1);
 });

@@ -537,7 +537,7 @@ function deleteTarget(t){
  const projectIds=new Set(projects.map(p=>p.id));
  const history=[
    roots.length?roots.length+" analisis, termasuk poin dan skor akar masalah":"",
-   projects.length?projects.reduce((count,p)=>count+1+p.archives.length,0)+" siklus PDCA, termasuk rencana uji, log pelaksanaan, hasil Check, dan keputusan Act":""
+   projects.length?projects.reduce((count,p)=>count+1+p.archives.length,0)+" siklus PDCA, termasuk rencana tindakan, log pelaksanaan, hasil Check, dan keputusan Act":""
  ].filter(Boolean);
  const confirmation='<p><strong>'+esc(t.title)+'</strong> · '+esc(periodLabel(t.period))+'</p>'+
    (history.length?'<div class="notice warning"><p>Riwayat berikut ikut terhapus.</p><ul>'+history.map(text=>'<li>'+esc(text)+'</li>').join("")+'</ul></div>':"")+
@@ -564,7 +564,7 @@ function deleteProject(p){
  if(!p)return;
  const cycleCount=p.archives.length+1;
  const details='<p><strong>'+esc(p.title)+'</strong> · '+esc(periodLabel(p.period))+'</p>'+
-   '<div class="notice warning">Proyek dan '+cycleCount+' siklus PDCA akan dihapus, termasuk rencana uji, log pelaksanaan, hasil Check, dan keputusan Act. Penghapusan ini tidak bisa dibatalkan.</div>'+
+   '<div class="notice warning">Proyek dan '+cycleCount+' siklus PDCA akan dihapus, termasuk rencana tindakan, log pelaksanaan, hasil Check, dan keputusan Act. Penghapusan ini tidak bisa dibatalkan.</div>'+
    (targetForProject(p)?'<p class="meta">Target dan analisis akar masalah tetap tersimpan. Hasil Check dari proyek ini dilepas dari capaian Target.</p>':"");
  showForm("Hapus proyek secara permanen",details,()=>{
    if(!project(p.id))return "Proyek sudah dihapus.";
@@ -1064,7 +1064,7 @@ function cycleDeckData(project, requestedNumber){
  const plan=ideas(p).map(i=>({title:codedName(i.code,i.title),lines:[
    ["Dugaan penyebab",codedName(i.causeCode,i.cause)],["Ukuran keberhasilan",i.measure],
    ["Baseline",formattedMeasure(i.baseline,i.measureUnit??"%")],
-   ["Target ide",indicatorLabel(i.target,i.direction,i.measureUnit??"%")],["Periode",i.startDate?cyclePeriod(i):cyclePeriod(p)],["PIC",i.pic],
+   ["Target rencana",indicatorLabel(i.target,i.direction,i.measureUnit??"%")],["Periode",i.startDate?cyclePeriod(i):cyclePeriod(p)],["PIC",i.pic],
    ["Tenggat",i.deadline?shortDate(i.deadline,true):""],
  ]}));
  const activities=p.activities.map(a=>({title:ideaName(p,a.idea),lines:[
@@ -1186,7 +1186,7 @@ function cycleContent(project,stage,cycleNumber,embedded=false){
 }
 function pagePlan(p){
  const editable=!!targetForProject(p)&&p.status!=="Selesai";
- const headers=["Masalah","Ide uji","Tenggat","Ukuran keberhasilan","PIC"];
+ const headers=["Masalah","Rencana","Tenggat","Ukuran keberhasilan","PIC"];
  if(editable)headers.push("Aksi");
  const rows=ideas(p).map(i=>{
    const carry=i.actDecision?'<small>'+esc(i.actDecision.choice+' · '+cycleLabel(i.actDecision.number))+'</small>'+
@@ -1205,12 +1205,12 @@ function pagePlan(p){
    ["Indikator",p.title],["Baseline",formattedMeasure(p.baseline,unit)],
    ["Target",indicatorLabel(cycleGoal(p),cycleDirection(p),unit)],["Periode",cyclePeriod(p)]
  ])+'</div>');
- return kpi+card("Rencana Tindakan",'<div class="plan-table">'+table(headers,rows,"Tambahkan ide yang mau kamu coba.",true)+'</div>',
-   (editable?action("Tambah ide uji","new-idea",p.id):"")+helpInfo("Panduan SMART",context+"Kode P menandai penyebab dari Analisis, M penyebab yang diisi di Plan, I ide uji, dan S siklus. Tulis apa yang akan dicoba, cara mengukurnya, targetnya, siapa PIC-nya, dan kapan selesai."));
+ return kpi+card("Rencana Tindakan",'<div class="plan-table">'+table(headers,rows,"Tambahkan rencana tindakan.",true)+'</div>',
+   (editable?action("Tambah rencana","new-idea",p.id):"")+helpInfo("Panduan SMART",context+"Kode P menandai penyebab dari Analisis, M penyebab yang diisi di Plan, I rencana, dan S siklus. Tulis apa yang akan dicoba, cara mengukurnya, targetnya, siapa PIC-nya, dan kapan selesai."));
 }
 function pageDo(p){
  const editable=!!targetForProject(p)&&p.status!=="Selesai";
- const headers=["Tanggal","Ide / kegiatan","Realisasi","Bukti","Kendala"];
+ const headers=["Tanggal","Rencana / kegiatan","Realisasi","Bukti","Kendala"];
  if(editable)headers.push("Aksi");
  const rows=p.activities.map((a,index)=>{
    const row=[shortDate(a.date,true),'<strong>'+esc(ideaName(p,a.idea))+'</strong><small>'+esc(a.detail)+'</small>',esc(completionLabel(a.completion)),
@@ -1219,7 +1219,7 @@ function pageDo(p){
    return row;
  });
  return card("Log pelaksanaan",table(headers,rows,"Belum ada kegiatan yang dicatat di Do.",true),
-   helpInfo("Catatan Do","Catat tanggal pelaksanaan, bukti, dan kendala per ide uji."));
+   helpInfo("Catatan Do","Catat tanggal pelaksanaan, bukti, dan kendala per rencana."));
 }
 function completionLabel(status){
  return {pending:"Belum terlaksana",partial:"Terlaksana sebagian",complete:"Selesai"}[status]??"Belum dikonfirmasi";
@@ -1397,9 +1397,9 @@ function recordDo(p,entry){
  if(p.status==="Selesai"){flash("Siklus sudah ditutup");return;}
  const options=ideas(p).map(i=>[i.id,ideaName(p,i.id)]);
  if(entry?.idea&&!options.some(([id])=>id===entry.idea))options.push([entry.idea,ideaName(p,entry.idea)]);
- if(!options.length){flash("Tambahkan ide di Plan terlebih dahulu");return;}
+ if(!options.length){flash("Tambahkan rencana di Plan terlebih dahulu");return;}
  showForm(entry?"Edit log pelaksanaan":"Catat kegiatan Do",
-   inputSelect("Ide uji","idea",options)+field("Tanggal pelaksanaan","date",'type="date" required value="'+esc(entry?.date??cycleStart(p))+'"')
+   inputSelect("Rencana","idea",options)+field("Tanggal pelaksanaan","date",'type="date" required value="'+esc(entry?.date??cycleStart(p))+'"')
    +area("Kegiatan terlaksana","detail",entry?.detail??"",true)
    +inputSelect("Realisasi tindakan","completion",[
      ["partial","Terlaksana sebagian"],["complete","Selesai"],["pending","Belum terlaksana"]
@@ -1429,9 +1429,9 @@ function ideaForm(p,idea){
  const choices=[["","Isi manual"],...linked.map(r=>[r.id,codedName(r.code,r.title)])];
  const picker=linked.length?inputSelect("Ambil masalah dari Analisis","assessmentId",choices,false):"";
  const evidence=(idea?.evidence?'<p class="meta">'+esc(idea.evidence)+'</p>':"")+sourcePicker("sourceId",idea?.sourceId??initial?.sourceId??"",false,"Sumber / bukti");
- showForm(idea?"Edit ide "+idea.code:"Tambah ide uji",
+ showForm(idea?"Edit rencana "+idea.code:"Tambah rencana",
    picker+area("Masalah","cause",idea?.cause??initial?.title??"",true)
-   +field("Ide uji","title",'required maxlength="110" value="'+esc(idea?.title)+'" placeholder="Contoh Buat rekap kunjungan harian"')
+   +field("Rencana","title",'required maxlength="110" value="'+esc(idea?.title)+'" placeholder="Contoh Buat rekap kunjungan harian"')
    +field("Tenggat","deadline",'type="date" required value="'+esc(idea?.deadline)+'"')
    +field("Ukuran keberhasilan","measure",'required maxlength="110" value="'+esc(idea?.measure)+'" placeholder="Contoh Hari kerja dengan rekap terisi"')
    +field("Baseline indikator","baseline",'type="number" step="any" required value="'+esc(idea?.baseline??"")+'"')
@@ -1443,7 +1443,7 @@ function ideaForm(p,idea){
    +'<details class="form-extras"><summary>Sumber / bukti</summary>'+evidence+'</details>',fd=>{
    const data=Object.fromEntries(fd);
    for(const key of ["cause","title","measure","pic"])data[key]=data[key].trim();
-   if(!data.cause||!data.title||!data.measure||!data.pic)return "Lengkapi masalah, ide uji, ukuran keberhasilan, dan PIC.";
+   if(!data.cause||!data.title||!data.measure||!data.pic)return "Lengkapi masalah, rencana, ukuran keberhasilan, dan PIC.";
    const selected=linked.find(r=>r.id===data.assessmentId);
    const assessmentId=selected?.id??(fd.has("assessmentId")?"":idea?.assessmentId??"");
    if(!data.measureUnit.trim()||!inRange(data.startDate,cycleStart(p),cycleEnd(p))||
@@ -1453,7 +1453,7 @@ function ideaForm(p,idea){
    if(assessmentId!==(idea?.assessmentId??"")||data.cause!==idea?.cause)delete saved.causeCode;
    p.customIdeas=idea?ideas(p).map(item=>item.id===idea.id?saved:item):[...ideas(p),saved];
    numberProjectIdeas(p);
-   flash(idea?"Perubahan ide uji tersimpan":"Ide uji tersimpan");
+   flash(idea?"Perubahan rencana tersimpan":"Rencana tersimpan");
  });
  const select=dialog.querySelector('[name="assessmentId"]');
  if(!select)return;
@@ -1480,7 +1480,7 @@ function persistCycleChange(p,changes){
 function standardizeCycle(p){
  if(!p||!targetForProject(p)||!checkProgress(p).ready||p.standardization)return;
  const adopted=ideas(p);
- const context=adopted.length?'<div class="hint"><strong>Ide yang diadopsi</strong><ul>'+
+ const context=adopted.length?'<div class="hint"><strong>Rencana yang diadopsi</strong><ul>'+
    adopted.map(i=>'<li>'+esc(ideaName(p,i.id))+'</li>').join("")+'</ul></div>':"";
  showForm("Bakukan dan Pantau",context+area("Pembakuan yang dilakukan","standard","",true)+
    field("PIC pemantauan","owner",'required maxlength="90" value="'+esc(p.owner)+'"')+
