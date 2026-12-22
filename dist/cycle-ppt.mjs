@@ -219,7 +219,7 @@ function renderReport(pptx, data, sequence) {
     return;
   }
 
-  records("Plan", "Rencana uji perbaikan", data.plan, "Belum ada ide uji yang dicatat.");
+  records("Plan", "Rencana Tindakan", data.plan, "Belum ada rencana yang dicatat.");
   records("Do", "Apa yang sudah dijalankan?", data.activities, "Belum ada kegiatan yang dicatat di Do.", palette.peach);
 
   const study = frame("Check", "Perkembangan capaian", palette.mint);
