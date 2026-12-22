@@ -143,12 +143,12 @@ function targetListState(state) {
   return {
     ...Object.fromEntries(collections.map(key => [key, []])),
     next: state.next,
-    targets: state.targets.map(target => pick(target, ["id", "title", "unit", "period", "actual", "target", "project", "archived"])),
+    targets: state.targets.map(target => pick(target, ["id", "title", "unit", "period", "actual", "target", "project", "archived", "direction", "measureUnit"])),
     roots: state.roots.map(root => pick(root, ["id", "targetId"])),
     projects: state.projects.filter(project => targetProjects.has(project.id)).map(project => ({
-      ...pick(project, ["id", "stage", "status", "period", "goal", "baseline", "baselinePeriod"]),
+      ...pick(project, ["id", "stage", "status", "period", "goal", "baseline", "baselinePeriod", "direction", "measureUnit", "startDate", "endDate"]),
       archives: project.archives.filter(archive => Number.isFinite(archive.result)).map(archive =>
-        pick(archive, ["number", "period", "goal", "baseline", "baselinePeriod", "result", "resultDate", "resultUpdatedOn"])),
+        pick(archive, ["number", "period", "goal", "baseline", "baselinePeriod", "result", "resultDate", "resultUpdatedOn", "direction", "measureUnit"])),
       updates: project.updates.filter(update => update.metric === "outcome" && update.status !== "Digantikan").map(update =>
         pick(update, ["metric", "status", "date", "updatedOn", "value"])),
     })),
