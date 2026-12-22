@@ -75,3 +75,45 @@ test("Check accepts directional KPIs and opens Act only after Do and all indicat
   `, { document: { getElementById: () => el, addEventListener() {} }, window: { addEventListener() {} },
       location: { hash: "#target" }, assert, URL, clearTimeout() {}, setTimeout() {} });
 });
+
+test("target Plan opens 5 Why from prioritized Fishbone points and keeps old cycles read-only", () => {
+  const el = { addEventListener() {}, querySelector() { return null; }, dataset: {} };
+  const workspace = fs.readFileSync(new URL("../dist/workspace.js", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../dist/app.js", import.meta.url), "utf8").replace("void openWorkspace();", "");
+  vm.runInNewContext(workspace + "\n" + app + `
+    const t={id:"t",title:"Kunjungan",period:"2027",target:50,actual:25,problem:"Masalah aktif"};
+    const fish={id:"fish",targetId:"t",method:fishboneMethod,title:"Peta penyebab",points:[]};
+    const high={...makeFishPoint(fish,"Metode","Prioritas uji","high"),scores:{impact:3,frequency:3,control:2}};
+    const low={...makeFishPoint(fish,"Manusia","Pantau uji","low"),scores:{impact:1,frequency:1,control:1}};
+    fish.points.push(high,low);
+    const why={id:"why",targetId:"t",method:"5 Why",title:"Akar terverifikasi",steps:[],status:"Terverifikasi",fishbonePointId:"high"};
+    const legacy={...why,id:"legacy",fishbonePointId:undefined,scores:high.scores};
+    state={...emptyWorkspace(),targets:[t],roots:[fish,legacy]};
+    access="editor";
+    const plan=pageTarget(t);
+    assert.equal((plan.match(/aria-label="Tahap PDCA"/g)??[]).length,1);
+    assert.match(plan,/>Plan<.*>Do<.*>Check<.*>Act</);
+    assert.match(plan,/>Masalah<.*>Analisis<.*>Rencana Tindakan</);
+    assert.doesNotMatch(plan,/data-cmd="start-pdsa"/);
+    assert.match(whyAction(high),/data-cmd="start-why"/);
+    assert.equal(whyAction(low),"");
+    assert.equal(readyForPlan(legacy),false);
+    state.roots.push(why);
+    assert.match(whyAction(high),/Buka 5 Why/);
+    assert.equal(readyForPlan(why),true);
+    high.scores=low.scores;
+    assert.equal(readyForPlan(why),false);
+    high.scores=legacy.scores;
+    assert.match(pageTarget(t),/data-cmd="start-pdsa"/);
+
+    const archive={number:1,period:"2027-01",goal:50,baseline:25,ideas:[],problem:"Masalah lama",analysis:[],updates:[],activities:[],decisions:{}};
+    const cycle={id:"p",stage:"plan",period:"2027-02",goal:50,baseline:30,archives:[archive],updates:[],activities:[],decisions:{}};
+    t.project=cycle.id;
+    state.projects.push(cycle);
+    const pastPlan=pageTarget(t,"pdsa","plan",1);
+    assert.match(pastPlan,/Riwayat Siklus/);
+    assert.match(pastPlan,/Masalah lama/);
+    assert.doesNotMatch(pastPlan,/Masalah aktif|data-cmd="edit-target"|data-cmd="new-idea"/);
+    assert.match(pageTarget(t,"pdsa","act"),/Check belum tuntas/);
+  `, { document: { getElementById: () => el, addEventListener() {} }, window: { addEventListener() {} }, assert });
+});

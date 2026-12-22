@@ -109,6 +109,10 @@ function rootScore(r){return r.scores?scoreCriteria.reduce((sum,[key,label,detai
 function rootPriority(r){
  if(r.status==="Gugur")return "Gugur";
  if(!r.fishboneId&&r.status!=="Terverifikasi")return "Perlu verifikasi";
+ if(r.fishbonePointId){
+   const point=fishboneParent(r);
+   return point?rootPriority(point):"Perlu verifikasi";
+ }
  const score=rootScore(r);
  return score===null?"Belum dinilai":score>=9?"Prioritas":score>=7?"Cadangan":"Pantau";
 }
@@ -127,6 +131,22 @@ function assessmentEntries(){
  return state.roots.flatMap(r=>isFishbone(r)?r.points:[r]);
 }
 function assessmentById(id){return assessmentEntries().find(item=>item.id===id);}
+function fishboneParent(r){
+ const point=r.fishbonePointId&&assessmentById(r.fishbonePointId);
+ return point?.fishboneId&&point.targetId===r.targetId?point:null;
+}
+function whyForPoint(point){
+ return state.roots.find(r=>r.method==="5 Why"&&r.targetId===point.targetId&&r.fishbonePointId===point.id);
+}
+function readyForPlan(r){
+ return r.method==="5 Why"&&!!fishboneParent(r)&&rootPriority(r)==="Prioritas";
+}
+function whyAction(point){
+ const existing=whyForPoint(point);
+ if(existing)return routeButton("Buka 5 Why",assessmentUrl(existing),"secondary");
+ return !targetById(point.targetId).archived&&rootPriority(point)==="Prioritas"?
+   action("Lanjut ke 5 Why","start-why",point.id,"secondary"):"";
+}
 const recordCode=(prefix,number)=>prefix+String(number).padStart(2,"0");
 const codedName=(code,name)=>code?code+" · "+name:name;
 const cycleLabel=number=>codedName(recordCode("S",number),"Siklus "+number);
@@ -138,7 +158,7 @@ function numberCauses(){
    for(const cause of causes)if(!cause.code)cause.code=recordCode("P",next++);
  }
 }
-const assessmentUrl=r=>r.fishboneId?"#poin/"+esc(r.id):targetUrl(targetById(r.targetId),"analisis",r.id);
+const assessmentUrl=r=>targetUrl(targetById(r.targetId),"analisis",r.id);
 function analysisRows(inputs){
  return table(["Analisis","Metode","Status",""],inputs.map(r=>{
    const priorityCount=isFishbone(r)?r.points.filter(p=>rootPriority(p)==="Prioritas").length:null;
@@ -148,7 +168,7 @@ function analysisRows(inputs){
     isFishbone(r)?pill(r.points.length+" poin · "+priorityCount+" prioritas",priorityCount?"":"neutral"):statusPill(rootPriority(r)),
     routeButton("Buka",assessmentUrl(r),"secondary")
    ];
- }),"Belum ada analisis. Pilih 5 Why atau Fishbone untuk memulai.");
+ }),"Belum ada analisis.");
 }
 function pageFishbone(r,t,embedded=false){
  const layout='<div class="pad fish-grid">'+fishboneOptions.map(branch=>{
@@ -161,14 +181,17 @@ function pageFishbone(r,t,embedded=false){
    +helpInfo("Penilaian Fishbone","Pilih poin untuk mengisi bukti dan skor.");
  const back=routeButton(embedded?"Daftar analisis":"Detail target",targetUrl(t,embedded?"analisis":"target"),"secondary");
  return (embedded?'<div class="section-toolbar"><h2>Fishbone Ishikawa</h2><div class="actions">'+back+controls+'</div></div>':heading("Fishbone Ishikawa",t.title,back+controls))
- +card("Poin penyebab",rootTable(r.points))
+ +card("Poin penyebab",rootTable(r.points,false,"fishbone"))
  +'<details class="card compact-disclosure"><summary>Diagram dan ringkasan</summary>'+layout+'<p class="pad">'+esc(r.title)+'</p></details>'
  +(previous?'<details class="card compact-disclosure"><summary>Riwayat Fishbone</summary><div class="pad">'+dlist([["Catatan",r.note||"—"],["Skor lama",r.scores?rootScore(r)+" / 12":"—"]])+'<div class="tagline">'+(r.sourceId?sourceLink(r.sourceId):"")+(oldProject?routeButton("Buka siklus terkait",projectUrl(oldProject),"secondary"):"")+'</div></div></details>':"");
 }
-function pageFishPoint(p){
+function pageFishPoint(p,embedded=false){
  const r=rootById(p.fishboneId),t=targetById(p.targetId);
- return heading(codedName(p.code,p.title),t.title+" · "+p.branch,routeButton("Kembali ke Fishbone",assessmentUrl(r),"secondary")+(!t.archived?action("Edit poin","edit-fish-point",p.id,"secondary"):""),"Poin penyebab · Fishbone")
- +assessmentDetails(p);
+ const title=codedName(p.code,p.title);
+ const controls=routeButton("Kembali ke Fishbone",assessmentUrl(r),"secondary")+
+   (!t.archived?action("Edit poin","edit-fish-point",p.id,"secondary"):"")+whyAction(p);
+ return (embedded?card(title,'<p class="pad">'+esc(p.branch)+'</p>',controls):heading(title,t.title+" · "+p.branch,controls))
+   +assessmentDetails(p);
 }
 function editFishboneSummary(r){
  showForm("Edit ringkasan Fishbone",area("Ringkasan Fishbone","title",r.title,true)+
@@ -391,61 +414,67 @@ function pageTargets(view="active"){
 function targetUrl(t,tab="target",detail=""){
  return "#target/"+esc(t.id)+(tab==="target"?"":"/"+tab+(detail?"/"+esc(detail):""));
 }
-const targetSections=[["target","Plan · Masalah"],["analisis","Plan · Analisis"],["pdsa","Siklus PDCA"]];
+function targetStageUrl(t,stage,number){
+ const path=stage==="plan"&&!number?targetUrl(t):targetUrl(t,"pdsa",stage);
+ return number?path+"/"+esc(number):path;
+}
 function pageTarget(t,tab="target",detail="",cycleNumber){
- const p=project(t.project), active=targetSections.some(([key])=>key===tab)?tab:"target";
- const performance=targetPerformance(t);
- const stage=p&&(stages.some(([key])=>key===detail)?detail:p.stage);
- const analytic=active==="analisis"&&targetRoots(t).find(r=>r.id===detail);
- const pageTitle=active==="pdsa"&&stage?stageName(stage):targetSections.find(([key])=>key===active)[1];
- const tabs='<nav class="target-tabs" aria-label="Area kerja target">'+targetSections.map(([key,label])=>
-   '<a href="'+targetUrl(t,key)+'" '+(active===key?'aria-current="page"':"")+'>'+label+'</a>').join("")+'</nav>';
- const badge=t.archived?pill("Diarsipkan","neutral"):meetsIndicator(performance.actual,t.target,t.direction)?pill("KPI tercapai"):
-   studyReached(performance.latest)?pill("Sasaran PDCA tercapai","blue"):"";
- const edit=active==="target"&&!t.archived?action("Edit target","edit-target-record",t.id,"secondary"):"";
+ const p=project(t.project);
+ const stage=tab==="pdsa"?(stages.find(([key])=>key===detail)?.[0]??p?.stage??"plan"):"plan";
+ const archived=cycleNumber?p?.archives.find(item=>item.number===Number(cycleNumber)):null;
+ const analytic=tab==="analisis"&&(targetRoots(t).find(r=>r.id===detail)||
+   assessmentEntries().find(r=>r.fishboneId&&r.targetId===t.id&&r.id===detail));
+ const tabs='<nav class="target-tabs" aria-label="Tahap PDCA">'+stages.map(([key,label])=>
+   '<a href="'+targetStageUrl(t,key,archived?.number)+'" '+(stage===key?'aria-current="page"':"")+'>'+label+'</a>').join("")+'</nav>';
+ const edit=stage==="plan"&&!cycleNumber&&!t.archived?action("Edit target","edit-target-record",t.id,"secondary"):"";
  const metadata=dlist([["PIC",t.owner||"Belum ditugaskan"],["Periode KPI",periodLabel(t.period)],["Unit",t.unit||"—"]]);
- return heading(pageTitle+" · "+t.title,"")
- +'<section class="card target-overview"><div class="target-overview-row">'+metadata+
-   (badge||edit?'<div class="target-overview-actions">'+badge+edit+'</div>':"")+'</div>'+tabs+'</section>'
- +(active==="analisis"?targetAnalysis(t,analytic):active==="pdsa"?targetPDSA(t,p,stage,cycleNumber):targetSummary(t,performance));
+ const overview='<section class="card target-overview"><div class="target-overview-row">'+metadata+
+   (edit?'<div class="target-overview-actions">'+edit+'</div>':"")+
+   '</div>'+tabs+'</section>';
+ const cycleHeader=p?'<div class="section-toolbar"><strong>Siklus '+esc(archived?.number??p.archives.length+1)+
+   '</strong><div class="actions">'+(archived?routeButton("Kembali ke siklus aktif",targetStageUrl(t,stage),"secondary"):"")+
+   '</div></div>'+cycleHistory(p,archived?.number):"";
+ let content;
+ if(p&&cycleNumber){
+   content=(stage==="plan"&&archived?.ideas?archivedTargetPlan(archived):"")+cycleContent(p,stage,cycleNumber,true);
+ }else if(stage==="plan"){
+   content=targetSummary(t,targetPerformance(t))+targetAnalysis(t,analytic)+
+     (p?cycleContent(p,stage,null,true):targetPlanEntry(t));
+ }else{
+   content=p?cycleContent(p,stage,null,true):card(stageName(stage),
+     '<p class="pad">Siapkan rencana tindakan di Plan untuk memulai siklus.</p>',routeButton("Buka Plan",targetUrl(t)));
+ }
+ return heading(t.title,"")+overview+cycleHeader+content;
 }
 function targetSummary(t,performance){
  const {actual,matching,latest:progress,previous}=performance;
- const done=meetsIndicator(actual,t.target,t.direction), analyses=targetRoots(t), p=project(t.project);
- const editProblem=t.archived||(!t.problem&&!analyses.length&&!p)?"—":action(t.problem?"Edit":"Catat","edit-target",t.id,"secondary");
- const archive=t.archived?'<div class="actions">'+action("Pulihkan","restore-target",t.id,"secondary")+action("Hapus permanen","delete-target",t.id,"danger")+'</div>':action("Arsipkan","archive-target",t.id,"secondary");
- let analysisStatus;
- if(analyses.length){
-   analysisStatus=p||t.archived?'<a class="text-link" href="'+targetUrl(t,"analisis")+'">'+analyses.length+' analisis</a>':
-     routeButton("Lanjut analisis",targetUrl(t,"analisis"));
- }else if(t.archived){
-   analysisStatus=pill("Belum ada","neutral");
- }else{
-   analysisStatus=t.problem?action("Buat analisis","new-root",t.id,p?"secondary":""):action("Catat masalah","edit-target",t.id,p?"secondary":"");
- }
- const pdsaStatus=p?routeButton(p.status==="Selesai"?"Lihat hasil PDCA":"Buka "+stageName(p.stage),cycleUrl(p),t.archived?"secondary":"")+ '<small>'+esc(p.status)+'</small>':pill("Belum dimulai","neutral");
- const attachment=t.archived&&!t.sourceId?"—":action(t.sourceId?"Buka":"Tambah","target-attachment",t.id,"secondary");
- const rows=[[esc(t.problem||"Belum dicatat"),analysisStatus,pdsaStatus,editProblem,archive,attachment]];
- const kpiNote=periodLabel(t.period)+(matching?.date?" · s.d. "+shortDate(matching.date):"");
- const comparison=done?"KPI tercapai":"KPI belum tercapai";
- const date=progress&&(progress.updatedOn||progress.date);
- const change=previous?progress.value-previous.value:null;
- const studyDetails=progress?[
-   ...(date?[["Terakhir dicatat",esc(shortDate(date,true))]]:[]),
-   ...(previous?[["Perubahan sejak "+shortDate(previous.date),n(change)]]:[]),
-   ["Angka awal siklus",n(progress.baseline)+(progress.baselinePeriod?" · "+periodLabel(progress.baselinePeriod):"")]
- ]:[];
- const study='<div class="target-study-summary">'+studySummary(progress)+'</div>'+
-   (studyDetails.length?'<details class="target-study-details"><summary>Rincian Check</summary>'+dlist(studyDetails)+'</details>':"");
- const mobileActions=[
-   ...(!t.archived&&editProblem!=="—"?[action("Edit masalah","edit-target",t.id,"secondary")]:[]),
-   ...(attachment!=="—"?[action(t.sourceId?"Buka lampiran":"Tambah lampiran","target-attachment",t.id,"secondary")]:[]),
-   archive
- ];
- return '<div class="target-results">'+card("KPI",'<div class="pad">'+metric("Capaian / target",formattedMeasure(actual,t.measureUnit)+" / "+indicatorLabel(t.target,t.direction,t.measureUnit),kpiNote+" · "+comparison)+'</div>')+
-   card("Hasil Check terakhir",study)+'</div>'+
-   card("",'<div class="problem-table">'+table(["Masalah","Analisis","PDCA","Edit masalah","Arsipkan","Lampiran"],rows,undefined,true)+'</div>'+
-     '<details class="target-mobile-actions"><summary>Opsi lain</summary><div class="actions">'+mobileActions.join("")+'</div></details>');
+ const done=meetsIndicator(actual,t.target,t.direction);
+ const archive=t.archived?action("Pulihkan","restore-target",t.id,"secondary")+action("Hapus permanen","delete-target",t.id,"danger"):
+   action("Arsipkan","archive-target",t.id,"secondary");
+ const attachment=t.archived&&!t.sourceId?"":action(t.sourceId?"Buka lampiran":"Tambah lampiran","target-attachment",t.id,"secondary");
+ const kpiNote=periodLabel(t.period)+(matching?.date?" · s.d. "+shortDate(matching.date):"")+
+   (done?" · KPI tercapai":" · KPI belum tercapai");
+ const controls=t.archived?"":action(t.problem?"Edit masalah":"Catat masalah","edit-target",t.id,t.problem?"secondary":"");
+ const details=progress?dlist([
+   ["Terakhir dicatat",progress.updatedOn||progress.date?shortDate(progress.updatedOn||progress.date,true):"—"],
+   ...(previous?[["Perubahan sejak "+shortDate(previous.date),n(progress.value-previous.value)]]:[]),
+   ["Angka awal siklus",formattedMeasure(progress.baseline,progress.measureUnit)+(progress.baselinePeriod?" · "+periodLabel(progress.baselinePeriod):"")]
+ ]):"";
+ return card("Masalah",'<div class="pad"><p>'+esc(t.problem||"Masalah belum dicatat.")+'</p>'+
+   metric("Capaian / target KPI",formattedMeasure(actual,t.measureUnit)+" / "+indicatorLabel(t.target,t.direction,t.measureUnit),kpiNote)+
+   '<div class="actions">'+attachment+archive+'</div></div>',controls)+
+   (progress?card("Hasil Check terakhir",'<div class="target-study-summary">'+studySummary(progress)+'</div><details class="target-study-details"><summary>Rincian Check</summary>'+details+'</details>'):"");
+}
+function archivedTargetPlan(archive){
+ const analysis=archive.analysis;
+ const analyses=analysis?.map(root=>{
+   const causes=root.branches?.flatMap(branch=>branch.points.map(point=>branch.name+" · "+point.title+" · "+point.priority))??root.steps??[];
+   return '<details class="card compact-disclosure"><summary>'+esc(root.method+" · "+root.title)+'</summary>'+
+     '<ul class="pad">'+causes.map(cause=>'<li>'+esc(cause)+'</li>').join("")+'</ul>'+
+     (root.note?'<p class="pad">'+esc(root.note)+'</p>':"")+'</details>';
+ }).join("");
+ return card("Masalah",'<p class="pad">'+esc(archive.problem||"Catatan masalah belum tersimpan di riwayat ini.")+'</p>')+
+   card("Analisis",analyses?'<div class="pad">'+analyses+'</div>':'<p class="pad">Catatan analisis belum tersimpan di riwayat ini.</p>');
 }
 function targetAttachment(t){
  const existing=t.sourceId?'<p>'+sourceLink(t.sourceId)+'</p>':"";
@@ -456,36 +485,17 @@ function targetAttachment(t){
  });
 }
 function targetAnalysis(t,analytic){
- if(analytic)return pageRoot(analytic,true);
- const list=targetRoots(t), assessments=assessmentEntries().filter(r=>r.targetId===t.id);
- const shortlist=assessments.filter(r=>rootPriority(r)==="Prioritas"||r.project);
- const p=project(t.project);
- const pending=assessments.find(r=>rootPriority(r)==="Belum dinilai");
- const review=list.find(r=>!isFishbone(r)&&rootPriority(r)==="Perlu verifikasi");
- let primary="", secondary="";
- if(!t.archived){
-   if(p)primary=routeButton(p.status==="Selesai"?"Lihat hasil PDCA":"Buka "+stageName(p.stage),cycleUrl(p));
-   else if(shortlist.some(r=>rootPriority(r)==="Prioritas"))primary=action("Mulai PDCA","start-pdsa",t.id);
-   else if(!t.problem)primary=action("Catat masalah","edit-target",t.id);
-   else if(!list.length)primary=action("Buat analisis","new-root",t.id);
-   else if(pending)primary=action("Nilai penyebab",pending.fishboneId?"edit-fish-point":"score-root",pending.id);
-   else if(review)primary=routeButton("Tinjau penyebab",assessmentUrl(review));
-   else primary=action("Tambah analisis","new-root",t.id);
-   if(t.problem&&list.length&&(p||shortlist.length||pending||review)){
-     secondary=action("Tambah analisis","new-root",t.id,"secondary");
-   }
- }
- return card("",analysisRows(list),primary+secondary)
- +(shortlist.length?card("Penyebab prioritas",rootTable(shortlist,false,p?"plan":"")):"");
+ const list=targetRoots(t), fishbone=list.find(isFishbone);
+ const primary=!t.archived&&t.problem&&!fishbone?action("Buat Fishbone","new-root",t.id):"";
+ const instructions='<p class="pad">Petakan penyebab di Fishbone, beri skor, lalu lanjutkan ke 5 Why dari poin berstatus Prioritas.</p>';
+ if(analytic)return '<section aria-label="Analisis">'+
+   (analytic.fishboneId?pageFishPoint(analytic,true):pageRoot(analytic,true))+'</section>';
+ return card("Analisis",instructions+analysisRows(list),primary);
 }
-function targetPDSA(t,p,stage,cycleNumber){
- if(!p){
-   return card("PDCA",'<div class="pad"><p>Belum ada siklus.</p><div class="tagline">'+routeButton("Buka Analisis",targetUrl(t,"analisis"),"soft")+'</div></div>',
-     helpInfo("Cara memulai PDCA","Pilih penyebab prioritas di tab Analisis, lalu pilih Mulai PDCA."));
- }
- return cycleContent(p,stage,cycleNumber)
- +'<details class="card compact-disclosure"><summary>Info siklus</summary><div class="pad">'+dlist([["PIC siklus",p.owner],["Target KPI",n(t.target)+" · "+periodLabel(t.period)],["Sumber angka awal",p.source]])+(p.sourceId?'<div class="tagline">'+sourceLink(p.sourceId)+'</div>':"")+'</div></details>'
- +cycleHistory(p,cycleNumber);
+function targetPlanEntry(t){
+ const ready=targetRoots(t).some(readyForPlan);
+ const message=ready?"Pilih akar masalah dari 5 Why untuk menyusun tindakan.":"Selesaikan dan verifikasi 5 Why dari poin Fishbone prioritas untuk menyusun tindakan.";
+ return card("Rencana Tindakan",'<p class="pad">'+message+'</p>',!t.archived&&ready?action("Siapkan rencana tindakan","start-pdsa",t.id):"");
 }
 function changeTargetArchive(t,archive){
  if(!t||!!t.archived===archive)return;
@@ -564,7 +574,9 @@ function deleteProject(p){
    flash("Proyek dihapus permanen");
  },"Hapus permanen","danger");
 }
-function fishPointButton(point,label){return action(label,"edit-fish-point",point.id,"link-button");}
+function fishPointButton(point,label){
+ return '<a class="text-link" href="'+assessmentUrl(point)+'">'+esc(label)+'</a>';
+}
 function assessmentControl(r,label){
  return r.fishboneId?fishPointButton(r,label):'<a class="text-link" href="'+assessmentUrl(r)+'">'+esc(label)+'</a>';
 }
@@ -572,7 +584,7 @@ function planAction(r){
  const linked=project(r.project);
  if(linked)return routeButton("Buka Plan",cycleUrl(linked,"plan"),"secondary");
  const t=targetById(r.targetId);
- if(rootPriority(r)!=="Prioritas"||t.archived||project(t.project)?.status==="Selesai")return "";
+ if(!readyForPlan(r)||t.archived||!project(t.project)||project(t.project).status==="Selesai")return "";
  return action("Masukkan ke Plan","root-project",r.id,"secondary");
 }
 function rankCauses(entries){
@@ -588,7 +600,7 @@ function rootTable(entries,showTarget=false,mode=""){
    const score=rootScore(r);
    const details=[r.fishboneId?r.branch:r.method,showTarget?targetById(r.targetId)?.title:""].filter(Boolean).join(" · ");
    const t=targetById(r.targetId);
-   const next=mode==="plan"?planAction(r):"";
+   const next=mode==="fishbone"?whyAction(r):"";
    const label=codedName(r.code,r.title);
    const cause=mode==="monitor"?'<a class="text-link" href="'+targetUrl(t,"analisis")+'">'+esc(label)+'</a>':assessmentControl(r,label);
    return [
@@ -602,16 +614,20 @@ function pageRoot(r,embedded=false){
  const t=targetById(r.targetId);
  if(isFishbone(r))return pageFishbone(r,t,embedded);
  const detail='<div class="pad why-chain">'+r.steps.map((step,i)=>'<div><span class="pill blue">'+esc(r.code? r.code+"."+(i+1):"Mengapa "+(i+1))+'</span><p>'+esc(step)+'</p></div>').join("")+'</div>';
- const actions=routeButton("Daftar analisis",targetUrl(t,"analisis"),"secondary")+(!t.archived?action("Edit analisis","edit-root",r.id,"secondary"):"")+(!t.archived&&r.status==="Terverifikasi"?action("Beri skor","score-root",r.id):"");
+ const parent=fishboneParent(r);
+ const actions=(parent?routeButton("Poin Fishbone",assessmentUrl(parent),"secondary"):routeButton("Daftar analisis",targetUrl(t,"analisis"),"secondary"))+
+   (!t.archived?action("Edit analisis","edit-root",r.id,"secondary"):"")+
+   (!t.archived&&!parent&&r.status==="Terverifikasi"?action("Beri skor","score-root",r.id):"")+
+   planAction(r);
  return (embedded?'<div class="section-toolbar"><h2>'+esc(codedName(r.code,r.title))+'</h2><div class="actions">'+actions+'</div></div>':heading(codedName(r.code,r.title),t.title,actions))
- +card("5 Why",detail,helpInfo("Masalah yang dianalisis",t.problem))+assessmentDetails(r);
+ +card("5 Why",detail,helpInfo("Penyebab yang dianalisis",parent?.title??t.problem))+assessmentDetails(r);
 }
 function assessmentDetails(r){
- const priority=rootPriority(r);
+ const priority=rootPriority(r), parent=fishboneParent(r);
  const evidence=r.fishboneId?card("Bukti",'<div class="pad">'+sourceLink(r.sourceId)+'</div>'):
    card("Verifikasi dan bukti",'<div class="pad">'+dlist([["Status",r.status],["Hasil verifikasi",r.note||"Belum dicatat"]])+'<div class="tagline">'+sourceLink(r.sourceId)+'</div></div>');
  return '<div class="split">'+evidence
- +card("Skor dan tindak lanjut",'<div class="pad">'+dlist([["Keputusan",priority],["Total skor",rootScore(r)===null?"Belum dinilai":rootScore(r)+" / 12"]])+(r.scores?'<p class="meta score-detail">Dampak '+r.scores.impact+' × 2 + frekuensi '+r.scores.frequency+' + kendali '+r.scores.control+'</p>'+(r.rationale?'<p class="meta">'+esc(r.rationale)+'</p>':""):"")+'</div>')+'</div>';
+ +card("Skor dan tindak lanjut",'<div class="pad">'+dlist([["Keputusan",priority],[parent?"Skor poin Fishbone":"Total skor",rootScore(parent??r)===null?"Belum dinilai":rootScore(parent??r)+" / 12"]])+(r.scores?'<p class="meta score-detail">Dampak '+r.scores.impact+' × 2 + frekuensi '+r.scores.frequency+' + kendali '+r.scores.control+'</p>'+(r.rationale?'<p class="meta">'+esc(r.rationale)+'</p>':""):"")+'</div>')+'</div>';
 }
 function pageRootPriority(){
  const active=assessmentEntries().filter(r=>!targetById(r.targetId).archived);
@@ -729,17 +745,22 @@ function starterAnalysis(t){
  };
 }
 
-function rootForm(t,r){
- if(t.archived)return;
+function rootForm(t,r,point){
+ if(!t||t.archived)return;
  if(r&&isFishbone(r)){editFishboneSummary(r);return;}
- const savedFishbone=targetRoots(t).find(isFishbone);
- const methods=savedFishbone?["5 Why"]:["5 Why",fishboneMethod];
- const existingLink=savedFishbone?'<p class="meta">Sudah ada Fishbone untuk target ini. <a class="text-link" href="'+assessmentUrl(savedFishbone)+'" data-dismiss>Buka Fishbone untuk menambah poin</a>.</p>':"";
- const methodControl=r?"":inputSelect("Metode analisis","method",methods.map(x=>[x,x]))+existingLink;
+ if(point){
+   const existing=whyForPoint(point);
+   if(existing){location.hash=assessmentUrl(existing);return;}
+   if(point.targetId!==t.id||rootPriority(point)!=="Prioritas")return;
+ }
+ const method=r?.method??(point?"5 Why":fishboneMethod);
+ if(!r&&!point&&(!t.problem||targetRoots(t).some(isFishbone)))return;
+ const parent=point??(r&&fishboneParent(r));
+ const context=parent?'<div class="hint">'+dlist([["Poin Fishbone",codedName(parent.code,parent.title)]])+'</div>':"";
  let autoDraft=!r?.title||r.generatedTitle===r.title;
  const statusControl=inputSelect("Status verifikasi","status",[...new Set([r?.status??"Dugaan","Dugaan","Terverifikasi","Gugur"])].map(x=>[x,x]));
- showForm(r?"Edit analisis akar masalah":"Analisis akar masalah",methodControl+'<section class="ai-fill"><div class="actions"><button type="button" class="btn soft" id="fill-analysis">Bantu isi draf</button><span class="pill neutral">Draf otomatis</span>'+helpInfo("Cara kerja Bantu isi draf","Mengisi kolom kosong dengan contoh dugaan. Cek dengan bukti sebelum verifikasi.")+'</div><p id="fill-analysis-note" class="meta" aria-live="polite"></p></section><div id="method-fields"></div>'+area("Rumusan akar masalah","title",r?.title||"",true)+'<div class="actions"><button type="button" class="btn secondary" id="root-draft">Buat ringkasan otomatis</button><span id="root-draft-hint" class="meta" aria-live="polite"></span></div>'+'<div id="root-verification">'+sourcePicker("sourceId",r?.sourceId)+area("Hasil verifikasi atau rencana pengecekan","note",r?.note||"")+statusControl+'</div>',fd=>{
-   const method=r?.method??fd.get("method"),status=method==="5 Why"?fd.get("status"):"Dugaan",title=fd.get("title").trim(),note=fd.get("note").trim(),sourceId=fd.get("sourceId");
+ showForm(r?"Edit "+method:method,context+'<section class="ai-fill"><div class="actions"><button type="button" class="btn soft" id="fill-analysis">Bantu isi draf</button><span class="pill neutral">Draf otomatis</span>'+helpInfo("Cara kerja Bantu isi draf","Mengisi kolom kosong dengan contoh dugaan. Cek dengan bukti sebelum verifikasi.")+'</div><p id="fill-analysis-note" class="meta" aria-live="polite"></p></section><div id="method-fields"></div>'+area("Rumusan akar masalah","title",r?.title||"",true)+'<div class="actions"><button type="button" class="btn secondary" id="root-draft">Buat ringkasan otomatis</button><span id="root-draft-hint" class="meta" aria-live="polite"></span></div>'+'<div id="root-verification">'+sourcePicker("sourceId",r?.sourceId??point?.sourceId)+area("Hasil verifikasi atau rencana pengecekan","note",r?.note||"")+statusControl+'</div>',fd=>{
+   const status=method==="5 Why"?fd.get("status"):"Dugaan",title=fd.get("title").trim(),note=fd.get("note").trim(),sourceId=fd.get("sourceId");
    if(!title)return "Tulis rumusan akar masalah.";
    if(status==="Terverifikasi"&&(!sourceById(sourceId)?.url||!note))return "Pilih lampiran yang punya link, lalu catat hasil pengecekan.";
    let steps=[],branch="",bones={};
@@ -770,21 +791,24 @@ function rootForm(t,r){
      const significant=["status","title","sourceId","note","steps","branch","bones"].some(key=>JSON.stringify(result[key])!==JSON.stringify(r[key]));
      Object.assign(r,result);
      if(significant&&!r.project){delete r.scores;}
-   }else{r={id:"root-user-"+state.next++,targetId:t.id,...result};state.roots.push(r);numberCauses();}
+   }else{
+     if(whyForPoint(point)||rootPriority(point)!=="Prioritas")return "Buka poin Fishbone prioritas untuk melanjutkan.";
+     r={id:"root-user-"+state.next++,targetId:t.id,fishbonePointId:point.id,...result};
+     state.roots.push(r);
+     numberCauses();
+   }
    location.hash=targetUrl(t,"analisis",r.id);flash("Analisis tersimpan");
  });
  function renderMethod(){
-   const method=r?.method??dialog.querySelector('[name="method"]').value;
    dialog.querySelector("#root-verification").hidden=method!== "5 Why";
    const html=method==="5 Why"?Array.from({length:5},(_,i)=>area("Mengapa "+(i+1),"why"+i,r?.steps[i]??"",i<2)).join("")
      :'<div class="actions"><span class="meta">Satu poin per baris</span>'+helpInfo("Cara isi Fishbone","Isi kategori yang relevan, lalu simpan. Setelah simpan, beri skor dan tambahkan bukti pada poin yang perlu ditindaklanjuti.")+'</div>'+fishboneOptions.map((label,i)=>area(label,"fish"+i,(r?.bones?.[label]??(r?.branch===label?r?.steps:[])??[]).join("\n"))).join("")+inputSelect("Kategori akar yang ditelusuri","branch",[...new Set([r?.branch||fishboneOptions[0],...fishboneOptions])].map(x=>[x,x]));
    dialog.querySelector("#method-fields").innerHTML=html;
  }
- const select=dialog.querySelector('[name="method"]'), title=dialog.querySelector('[name="title"]');
+ const title=dialog.querySelector('[name="title"]');
  const analysis=dialog.querySelector("#method-fields"), hint=dialog.querySelector("#root-draft-hint");
  title.maxLength=rootDraftLimit;
  function refreshDraft(force=false){
-   const method=r?.method??select.value;
    const branch=method==="5 Why"?null:analysis.querySelector('[name="branch"]').value;
    const entries=method==="5 Why"?
      [...analysis.querySelectorAll("textarea")].map(el=>el.value):
@@ -809,7 +833,7 @@ function rootForm(t,r){
  dialog.querySelector("#root-draft").onclick=()=>refreshDraft(true);
  const fillNote=dialog.querySelector("#fill-analysis-note");
  dialog.querySelector("#fill-analysis").onclick=()=>{
-   const method=r?.method??select.value, example=starterAnalysis(t);
+   const example=starterAnalysis(parent?{...t,problem:parent.title}:t);
    const content=method==="5 Why"?example.why:example.fish;
    const fields=[...analysis.querySelectorAll("textarea")];
    const empty=fields.map((field,index)=>[field,index]).filter(([field])=>!field.value.trim());
@@ -823,7 +847,6 @@ function rootForm(t,r){
    refreshDraft();
    fillNote.textContent="Draf dugaan terisi. Cek tiap penyebab dengan bukti sebelum mengubah status.";
  };
- if(select)select.onchange=()=>{renderMethod();refreshDraft();};
  renderMethod();
  refreshDraft();
 }
@@ -837,14 +860,14 @@ function scoreRoot(r){
 function projectFromRoot(r){
  const t=r&&targetById(r.targetId);
  const existing=t&&project(t.project);
- if(!existing||existing.status==="Selesai"||t.archived||rootPriority(r)!=="Prioritas"||r.project)return;
+ if(!existing||existing.status==="Selesai"||t.archived||!readyForPlan(r)||r.project)return;
  r.project=existing.id;
  location.hash=cycleUrl(existing,"plan");
  flash("Poin prioritas masuk Plan");
 }
 function startProject(t){
  if(!t||t.archived||project(t.project))return;
- const eligible=rankCauses(assessmentEntries().filter(r=>r.targetId===t.id&&rootPriority(r)==="Prioritas"));
+ const eligible=rankCauses(targetRoots(t).filter(readyForPlan));
  if(!eligible.length)return;
  const source=sourceById(t.sourceId);
  const start=new Date(today().slice(0,7)+"-01T00:00:00Z");
@@ -855,7 +878,7 @@ function startProject(t){
  ]):dlist([["Penyebab prioritas",esc(codedName(eligible[0].code,eligible[0].title))]]);
  const context='<div class="hint"><strong>'+esc(t.title)+'</strong>'+dlist([["Angka awal",n(t.actual)+" · "+periodLabel(t.period)]])+
    (source?'<p class="meta">'+sourceLink(source.id)+'</p>':"")+'</div>';
- showForm("Mulai PDCA",context+cause+field("PIC siklus","owner",'required maxlength="70" value="'+esc(t.owner||"")+'"')
+ showForm("Siapkan rencana tindakan",context+cause+field("PIC siklus","owner",'required maxlength="70" value="'+esc(t.owner||"")+'"')
  +rangeFields(month+"-01",cycleEnd({period:month}))
  +cycleGoalSummary(t)
  +(source?"":sourcePicker("sourceId","",true,"Sumber angka awal")),fd=>{
@@ -863,7 +886,7 @@ function startProject(t){
    if(!assessment)return "Pilih penyebab prioritas.";
    if(source)fd.set("sourceId",source.id);
    return addProject(fd,assessment);
- },"Mulai PDCA");
+ },"Simpan rencana");
 }
 
 function clone(value){return JSON.parse(JSON.stringify(value));}
@@ -927,7 +950,8 @@ function cycleGoalSummary(t){
 }
 const cycleUrl=(p,stage=p.stage,number)=>{
  const t=targetForProject(p);
- const path=t?targetUrl(t,"pdsa",stage):"#siklus/"+esc(p.id)+"/"+stage;
+ if(t)return targetStageUrl(t,stage,number);
+ const path="#siklus/"+esc(p.id)+"/"+stage;
  return number?path+"/"+esc(number):path;
 };
 const projectUrl=p=>targetForProject(p)?cycleUrl(p):"#proyek/"+p.id;
@@ -1008,7 +1032,7 @@ function cycleHistory(p,selected){
    ...[...p.archives].reverse().map(a=>[esc(cycleLabel(a.number)),esc(cyclePeriod(a)),
    numeric((a.result==null?"—":n(a.result))+" / "+n(a.goal)),statusPill("Selesai"),
    routeButton(a.ideas?"Buka":"Ringkasan",cycleUrl(p,a.ideas?"plan":"act",a.number),"secondary")])];
- return '<details class="card compact-disclosure"'+(selected?" open":"")+'><summary>Riwayat siklus</summary>'+
+ return '<details class="card compact-disclosure"'+(selected?" open":"")+'><summary>Riwayat Siklus</summary>'+
    table(["Siklus","Periode","Hasil / target","Status","Aksi"],rows,undefined,true)+'</details>';
 }
 function pageCycle(p,stage,cycleNumber){
@@ -1141,7 +1165,7 @@ async function exportTargetPpt(form){
    button.textContent="Unduh PowerPoint";
  }
 }
-function cycleContent(project,stage,cycleNumber){
+function cycleContent(project,stage,cycleNumber,embedded=false){
  const archived=cycleNumber?project.archives.find(item=>item.number===Number(cycleNumber)):null;
  const currentLink=routeButton("Kembali ke siklus aktif",cycleUrl(project),"secondary");
  if(cycleNumber&&!archived)return card("Siklus tidak ditemukan",'<div class="pad">'+currentLink+'</div>');
@@ -1153,8 +1177,10 @@ function cycleContent(project,stage,cycleNumber){
    direction:archived.direction,measureUnit:archived.measureUnit,customIdeas:archived.ideas,status:"Selesai",standardization:null}:project;
  const u=latest(p), label=stages.find(([key])=>key===stage)[2];
  const tabs='<nav class="cycle-tabs" aria-label="Tahap PDCA">'+stages.filter(([id])=>id!=="act"||p.standardization||(!archived&&checkProgress(p).ready)).map(([id,name])=>'<a href="'+cycleUrl(project,id,archived?.number)+'" data-stage="'+id+'" '+(stage===id?'aria-current="page"':'')+'>'+name+'</a>').join("")+'</nav>';
- const headerAction=archived?currentLink:!targetForProject(p)||p.status==="Selesai"?"":stage==="study"?action("Catat hasil Check","new-update",p.id):stage==="do"?action("Catat pelaksanaan","new-do",p.id):stage==="plan"?action("Tambah ide uji","new-idea",p.id):"";
+ const headerAction=archived?currentLink:!targetForProject(p)||p.status==="Selesai"?"":stage==="study"?action("Catat hasil Check","new-update",p.id):stage==="do"?action("Catat pelaksanaan","new-do",p.id):"";
  const number=archived?.number??(p.archives.length+1);
+ if(embedded)return (headerAction&&!archived&&stage!=="plan"?'<div class="section-toolbar"><div class="actions">'+headerAction+'</div></div>':"")+
+   ({plan:pagePlan,do:pageDo,study:pageCheck,act:pageAct}[stage])(p,u,!!archived);
  return '<div class="section-toolbar"><div class="meta">'+esc(cycleLabel(number))+' · '+esc(periodLabel(p.period))+' · '+esc(p.owner)+(archived?" · Riwayat":"")+'</div><div class="actions">'+tabs+headerAction+helpInfo("Tahap "+stageName(stage),label)+'</div></div>'
  +({plan:pagePlan,do:pageDo,study:pageCheck,act:pageAct}[stage])(p,u,!!archived);
 }
@@ -1167,7 +1193,7 @@ function pagePlan(p){
      (i.actDecision.note?'<small>'+esc(i.actDecision.note)+'</small>':""):"";
    const cause=esc(codedName(i.causeCode,i.cause));
    const linked=i.assessmentId?assessmentById(i.assessmentId):null;
-   const causeCell=linked?'<a class="text-link" href="'+assessmentUrl(linked)+'">'+cause+'</a>':cause;
+   const causeCell=editable&&linked?'<a class="text-link" href="'+assessmentUrl(linked)+'">'+cause+'</a>':cause;
    const row=[causeCell,'<strong>'+esc(codedName(i.code,i.title))+'</strong>'+carry,i.deadline?shortDate(i.deadline,true):'<span class="meta">Belum diisi</span>',
      esc(i.measure)+'<small>Baseline '+esc(formattedMeasure(i.baseline,i.measureUnit??'%'))+' → '+esc(indicatorLabel(i.target,i.direction,i.measureUnit??'%'))+'</small><small>'+esc(i.startDate?cyclePeriod(i):cyclePeriod(p))+'</small>',esc(i.pic)];
    if(editable)row.push(action("Edit","edit-idea",p.id+"|"+i.id,"secondary"));
@@ -1179,8 +1205,8 @@ function pagePlan(p){
    ["Indikator",p.title],["Baseline",formattedMeasure(p.baseline,unit)],
    ["Target",indicatorLabel(cycleGoal(p),cycleDirection(p),unit)],["Periode",cyclePeriod(p)]
  ])+'</div>');
- return kpi+card("Rencana uji",'<div class="plan-table">'+table(headers,rows,"Tambahkan ide yang mau kamu coba.",true)+'</div>',
-   helpInfo("Panduan SMART",context+"Kode P menandai penyebab dari Analisis, M penyebab yang diisi di Plan, I ide uji, dan S siklus. Tulis apa yang akan dicoba, cara mengukurnya, targetnya, siapa PIC-nya, dan kapan selesai."));
+ return kpi+card("Rencana Tindakan",'<div class="plan-table">'+table(headers,rows,"Tambahkan ide yang mau kamu coba.",true)+'</div>',
+   (editable?action("Tambah ide uji","new-idea",p.id):"")+helpInfo("Panduan SMART",context+"Kode P menandai penyebab dari Analisis, M penyebab yang diisi di Plan, I ide uji, dan S siklus. Tulis apa yang akan dicoba, cara mengukurnya, targetnya, siapa PIC-nya, dan kapan selesai."));
 }
 function pageDo(p){
  const editable=!!targetForProject(p)&&p.status!=="Selesai";
@@ -1271,7 +1297,7 @@ function render(){
   page==="organisasi"&&activeOrganization?.pic?orgPage(false):
   ["organisasi","superadmin"].includes(page)?pageAccount(false):page==="target"?(target?pageTarget(target,parts[2],parts[3],parts[4]):pageTargets(Object.hasOwn(targetViews,parts[1])?parts[1]:"active")):
   page==="akar"?(root?pageTarget(targetById(root.targetId),"analisis",root.id):pageTargets()):
-  page==="poin"&&point?.fishboneId?pageFishPoint(point):
+  page==="poin"&&point?.fishboneId?pageTarget(targetById(point.targetId),"analisis",point.id):
   page==="unduh"?pageDownloads():page==="saya"||page==="sumber"?pageAccount(page==="sumber"||parts[1]==="lampiran"):page==="masalah"?(item?pageIssue(item):pageIssues()):page==="prioritas"?pageRootPriority():
   page==="siklus"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",stage,parts[3]):pageCycle(p,stage,parts[3])):
   page==="proyek"&&p?(projectTarget?pageTarget(projectTarget,"pdsa",p.stage):pageProject(p)):pageProjects();
@@ -1313,7 +1339,7 @@ function showForm(title,fields,onSubmit,buttonLabel="Simpan",buttonTone=""){
 }
 function addProject(fd,assessment){
  const t=targetById(assessment.targetId);
- if(!t||t.archived||project(t.project)||rootPriority(assessment)!=="Prioritas")return "Buka tab Analisis untuk melanjutkan.";
+ if(!t||t.archived||project(t.project)||!readyForPlan(assessment))return "Buka Analisis di Plan untuk melanjutkan.";
  const p={id:"proyek-"+state.next,title:t.title,unit:t.unit,owner:fd.get("owner").trim(),stage:"plan",status:"Draf",period:fd.get("startDate").slice(0,7),startDate:fd.get("startDate"),endDate:fd.get("endDate"),direction:t.direction,measureUnit:t.measureUnit,baseline:t.actual,goal:t.target,bsc:t.target,source:sourceById(fd.get("sourceId"))?.title||"",sourceId:fd.get("sourceId"),kind:"Volume",updates:[],activities:[],decisions:{},archives:[],rootId:assessment.id,baselinePeriod:t.period};
  if(!p.owner||!p.source)return "Lengkapi PIC dan sumber.";
  if(!inRange(p.startDate,p.startDate,p.endDate))return "Pilih rentang periode siklus yang valid.";
@@ -1522,6 +1548,10 @@ const commands={
  "delete-target":id=>deleteTarget(targetById(id)),
  "delete-project":id=>deleteProject(project(id)),
  "new-root":id=>rootForm(targetById(id)),
+ "start-why":id=>{
+   const point=assessmentById(id);
+   if(point?.fishboneId)rootForm(targetById(point.targetId),null,point);
+ },
  "edit-root":id=>{const r=rootById(id);rootForm(targetById(r.targetId),r);},
  "open-fish-points":id=>{const r=rootById(id);fishPointForm(r,r.points[0]);},
  "edit-fish-point":id=>{const point=assessmentById(id);fishPointForm(rootById(point.fishboneId),point);},
